@@ -81,6 +81,29 @@ final class TransitLock
         unset(self::$cache[$itemtype . ':' . $items_id]);
     }
 
+    /**
+     * Item types that currently have at least one locked item.
+     *
+     * @return string[]
+     */
+    public static function getLockedItemtypes(): array
+    {
+        /** @var \DBmysql $DB */
+        global $DB;
+
+        $itemtypes = [];
+        foreach (
+            $DB->request([
+                'SELECT'   => ['itemtype'],
+                'DISTINCT' => true,
+                'FROM'     => Install::TABLE_LOCKS,
+            ]) as $row
+        ) {
+            $itemtypes[] = (string) $row['itemtype'];
+        }
+        return $itemtypes;
+    }
+
     public static function clearCache(): void
     {
         self::$cache = [];

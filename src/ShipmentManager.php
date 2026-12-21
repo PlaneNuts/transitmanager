@@ -52,7 +52,9 @@ final class ShipmentManager
         if (!in_array($item::class, $config->getItemtypes(), true)) {
             return __('This type of item cannot be shipped.', 'transitmanager');
         }
-        if ($item->isNewItem()) {
+        // Scope first: nothing else (trashbin, template, in transit) is revealed about an item
+        // outside the user's entities. Callers must not name it either (isInShipScope()).
+        if (!self::isInShipScope($item)) {
             return __('Item not found.', 'transitmanager');
         }
         if ((int) ($item->fields['is_deleted'] ?? 0) === 1) {
@@ -60,11 +62,6 @@ final class ShipmentManager
         }
         if ((int) ($item->fields['is_template'] ?? 0) === 1) {
             return __('Templates cannot be shipped.', 'transitmanager');
-        }
-        // Entity: the ship scope (active entity + the sub-entities the profile covers, SPEC
-        // §4.2), not GLPI's active entities, which depend on the "+" toggle. Type: READ right.
-        if (!ShipScope::covers($item->getEntityID()) || !$item::canView()) {
-            return __('This item is not in your entities.', 'transitmanager');
         }
         if ((int) $config->fields['require_item_update_right'] === 1 && !$item->canUpdateItem()) {
             return __('You need the right to update this item to ship it.', 'transitmanager');
@@ -77,6 +74,29 @@ final class ShipmentManager
             return __('This item is already in transit.', 'transitmanager');
         }
         return null;
+    }
+
+    /**
+     * Is the item one the current user may know about for shipping: it exists, its entity is in
+     * the ship scope (active entity + the sub-entities the profile covers, SPEC §4.2; not GLPI's
+     * active entities, which depend on the "+" toggle) and the user has READ on its type.
+     * Outside it, messages must not contain the item's name.
+     */
+    public static function isInShipScope(CommonDBTM $item): bool
+    {
+        return !$item->isNewItem()
+            && ShipScope::covers($item->getEntityID())
+            && $item::canView();
+    }
+
+    /**
+     * Error for an item that can't be shipped: named only when the user may see it.
+     */
+    private static function describeRefusal(CommonDBTM $item, string $itemtype, int $id, string $reason): string
+    {
+        return self::isInShipScope($item)
+            ? sprintf('%s: %s', $item->getNameID(), $reason)
+            : sprintf(__('%1$s #%2$d not found.', 'transitmanager'), $itemtype, $id);
     }
 
     /**
@@ -268,7 +288,7 @@ final class ShipmentManager
                 $old_line = $reship[$itemtype . ':' . $id] ?? null;
                 $reason   = self::checkItemShippable($item, $old_line !== null ? (int) $old_line['id'] : 0);
                 if ($reason !== null) {
-                    $result['errors'][] = sprintf('%s: %s', $item->getNameID(), $reason);
+                    $result['errors'][] = self::describeRefusal($item, $itemtype, $id, $reason);
                     continue;
                 }
                 $seen[$itemtype . ':' . $id] = true;
@@ -352,12 +372,18 @@ final class ShipmentManager
             }
             if ($reason !== null) {
                 if ($forced) {
-                    return ['rows' => [], 'error' => sprintf(
-                        __('%1$s cannot be shipped: the transfer profile moves its connected item %2$s with it, which cannot be shipped (%3$s)', 'transitmanager'),
-                        $host_name,
-                        $peripheral->getNameID(),
-                        $reason
-                    )];
+                    return ['rows' => [], 'error' => self::isInShipScope($peripheral)
+                        ? sprintf(
+                            __('%1$s cannot be shipped: the transfer profile moves its connected item %2$s with it, which cannot be shipped (%3$s)', 'transitmanager'),
+                            $host_name,
+                            $peripheral->getNameID(),
+                            $reason
+                        )
+                        : sprintf(
+                            __('%s cannot be shipped: it is connected to an item outside your entities, which the transfer profile would move with it. Ask for it to be disconnected.', 'transitmanager'),
+                            $host_name
+                        ),
+                    ];
                 }
                 continue;
             }
@@ -482,7 +508,7 @@ final class ShipmentManager
                 $reason   = self::checkItemShippable($item, $old_line !== null ? (int) $old_line['id'] : 0)
                     ?? self::checkDestination($item, $destination);
                 if ($reason !== null) {
-                    $errors[] = sprintf('%s: %s', $item->getNameID(), $reason);
+                    $errors[] = self::describeRefusal($item, $itemtype, $id, $reason);
                     continue;
                 }
                 $items[] = $item;
@@ -863,7 +889,12 @@ final class ShipmentManager
                 if (!in_array($peripheral::class, $moved_types, true)) {
                     continue;
                 }
-                if (!isset($selected[$peripheral::class . ':' . $peripheral->getID()])) {
+                if (!self::isInShipScope($peripheral)) {
+                    $errors[] = sprintf(
+                        __('%s is connected to an item outside your entities, which the transfer profile would move with it. Ask for it to be disconnected.', 'transitmanager'),
+                        $item->getNameID()
+                    );
+                } elseif (!isset($selected[$peripheral::class . ':' . $peripheral->getID()])) {
                     $errors[] = sprintf(
                         __('%1$s is connected to %2$s, and the transfer profile moves connected items with their host: ship them together, or disconnect %1$s first.', 'transitmanager'),
                         $peripheral->getNameID(),

@@ -47,7 +47,8 @@ final class ItemLookup
 
         foreach ($config->getItemtypes() as $itemtype) {
             $item = getItemForItemtype($itemtype);
-            if (!$item) {
+            // Types the user can't read are never searched (no names disclosed).
+            if (!$item || !$item::canView()) {
                 continue;
             }
             $table = $item::getTable();

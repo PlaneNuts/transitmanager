@@ -12,6 +12,7 @@
  * -------------------------------------------------------------------------
  */
 
+use Glpi\Asset\Asset_PeripheralAsset;
 use Glpi\Plugin\Hooks;
 use GlpiPlugin\Transitmanager\Config;
 use GlpiPlugin\Transitmanager\LockHooks;
@@ -20,7 +21,7 @@ use GlpiPlugin\Transitmanager\Profile as TransitProfile;
 use GlpiPlugin\Transitmanager\Shipment;
 use GlpiPlugin\Transitmanager\Shipment_Item;
 
-define('PLUGIN_TRANSITMANAGER_VERSION', '0.7.0');
+define('PLUGIN_TRANSITMANAGER_VERSION', '1.0.0');
 
 // Minimal GLPI version, inclusive
 define('PLUGIN_TRANSITMANAGER_MIN_GLPI_VERSION', '11.0.0');
@@ -64,6 +65,12 @@ function plugin_init_transitmanager(): void
         $PLUGIN_HOOKS[Hooks::PRE_ITEM_PURGE]['transitmanager'][$itemtype]  = [LockHooks::class, 'preItemDelete'];
     }
 
+    // Direct connections (monitor, phone, printer, peripheral to a computer): Transfer moves
+    // connected items with their host, so they can't change while either end is in transit.
+    foreach ([Hooks::PRE_ITEM_ADD, Hooks::PRE_ITEM_UPDATE, Hooks::PRE_ITEM_DELETE, Hooks::PRE_ITEM_PURGE] as $hook) {
+        $PLUGIN_HOOKS[$hook]['transitmanager'][Asset_PeripheralAsset::class] = [LockHooks::class, 'preConnectionChange'];
+    }
+
     // CSP-safe confirmation dialogs (public/js/transitmanager.js).
     $PLUGIN_HOOKS[Hooks::ADD_JAVASCRIPT]['transitmanager'] = ['js/transitmanager.js'];
 
@@ -81,7 +88,7 @@ function plugin_version_transitmanager(): array
         'version'      => PLUGIN_TRANSITMANAGER_VERSION,
         'author'       => 'Terrell Eaton',
         'license'      => 'GPLv3',
-        'homepage'     => '',
+        'homepage'     => 'https://github.com/PlaneNuts/transitmanager',
         'requirements' => [
             'glpi' => [
                 'min' => PLUGIN_TRANSITMANAGER_MIN_GLPI_VERSION,
@@ -91,6 +98,9 @@ function plugin_version_transitmanager(): array
                 'min' => '8.2',
             ],
         ],
+        // No inline scripts or event handlers in the plugin's pages (confirmations use
+        // public/js/transitmanager.js). Ignored by GLPI 11.0.14, which has no CSP yet.
+        'csp_compliant' => true,
     ];
 }
 

@@ -260,8 +260,8 @@ class Shipment extends CommonDBTM
     }
 
     /**
-     * SPEC §4.5 (the cancel check, regardless of status): the original sender, any Ship holder
-     * of the source entity, or Cancel any for the source or destination.
+     * SPEC §4.5 (the cancel check, regardless of status): the original sender (still holding
+     * Ship), any Ship holder of the source entity, or Cancel any for the source or destination.
      */
     public function isSenderAuthority(): bool
     {
@@ -272,7 +272,9 @@ class Shipment extends CommonDBTM
         $source      = (int) $this->fields['entities_id'];
         $destination = (int) $this->fields['destination_entities_id'];
 
-        if ((int) $this->fields['users_id_sender'] === (int) Session::getLoginUserID()) {
+        // The original sender, as long as they still hold Ship (a sender who lost the right,
+        // e.g. moved to another office, no longer cancels or resolves anything).
+        if ((int) $this->fields['users_id_sender'] === (int) Session::getLoginUserID() && self::canShip()) {
             return true;
         }
         $source_ok = ShipScope::covers($source) || Session::haveAccessToEntity($source);

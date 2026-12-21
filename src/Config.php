@@ -239,10 +239,14 @@ class Config extends CommonDBTM
     {
         $configured = json_decode((string) (self::getInstance()->fields['itemtypes'] ?? '[]'), true);
         if (!is_array($configured)) {
-            return [];
+            $configured = [];
         }
+        // Also every type that still has items in transit: removing a type from the
+        // configuration (or deactivating a custom asset definition) must not silently unlock
+        // items that are already shipped (P6 hardening).
+        $itemtypes = array_unique(array_merge($configured, TransitLock::getLockedItemtypes()));
         return array_values(array_filter(
-            $configured,
+            $itemtypes,
             static fn($itemtype) => is_string($itemtype) && class_exists($itemtype) && is_a($itemtype, CommonDBTM::class, true)
         ));
     }

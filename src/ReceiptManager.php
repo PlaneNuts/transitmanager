@@ -260,9 +260,9 @@ final class ReceiptManager
             }
         }
 
-        // 3. Connected items the transfer profile would move along with a host (keep_dc_*):
-        //    if one of them is locked and not received now, Transfer would hit the lock and roll
-        //    the whole receipt back. Refuse up front with a clear message.
+        // 3. Connected items the transfer profile would move along with a host (keep_dc_*): each
+        //    must be received now. A locked one would make Transfer roll everything back; an
+        //    unlocked one (connected after shipping) would move without being shipped.
         $errors = self::checkConnectedItems($accepted, $lines, $config->getConnectedTypesMovedWithHost());
         if ($errors !== []) {
             throw new ShipmentException($errors);
@@ -361,7 +361,12 @@ final class ReceiptManager
                     'receipt_users_id_tech' => $fields['users_id_tech'],
                     'error_message'         => null,
                     'date_mod'              => $now,
-                ], ['id' => $line_id]);
+                ], ['id' => $line_id, 'line_status' => $lines[$line_id]['line_status']]);
+                // Only from the status read under the claim: if the claim was released meanwhile
+                // (stale-claim cron) and someone else processed this line, roll everything back.
+                if ($DB->affectedRows() !== 1) {
+                    throw new \RuntimeException(sprintf('Line %d changed during the receipt.', $line_id));
+                }
 
                 TransitLock::unlock($item::class, (int) $item->getID(), $line_id);
 
@@ -381,7 +386,7 @@ final class ReceiptManager
                     $DB->update(Shipment_Item::getTable(), [
                         'line_status' => Shipment_Item::STATUS_MISSING,
                         'date_mod'    => $now,
-                    ], ['id' => $line_id]);
+                    ], ['id' => $line_id, 'line_status' => Shipment_Item::STATUS_IN_TRANSIT]);
                     $lines[$line_id]['line_status'] = Shipment_Item::STATUS_MISSING;
                     $missing++;
                 }
@@ -470,11 +475,10 @@ final class ReceiptManager
         foreach ($accepted as $line_id => $host) {
             foreach (ShipmentManager::getConnectedItems($host::class, (int) $host->getID()) as $peripheral) {
                 $key = $peripheral::class . ':' . $peripheral->getID();
-                if (
-                    isset($moving[$key])
-                    || !in_array($peripheral::class, $moved_types, true)
-                    || !TransitLock::isLocked($peripheral::class, (int) $peripheral->getID())
-                ) {
+                // Any connected item the profile moves along must be received now, locked or
+                // not: Transfer reads connections live, so an item connected after shipping
+                // (never shipped, never locked) would otherwise move with its host, untracked.
+                if (isset($moving[$key]) || !in_array($peripheral::class, $moved_types, true)) {
                     continue;
                 }
                 $host_name = $lines[$line_id]['snapshot']['name'] ?? ('#' . $host->getID());
@@ -486,7 +490,7 @@ final class ReceiptManager
                         $host_name
                     )
                     : sprintf(
-                        __('%s is connected to an item that is in another shipment, and the transfer profile moves connected items with their host. Ask the sender to disconnect it.', 'transitmanager'),
+                        __('%s is connected to an item that is not part of this receipt, and the transfer profile moves connected items with their host. Ask the sender to disconnect it.', 'transitmanager'),
                         $host_name
                     );
             }

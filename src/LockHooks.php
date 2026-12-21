@@ -116,6 +116,52 @@ final class LockHooks
         );
     }
 
+    /**
+     * Hooks::PRE_ITEM_ADD / PRE_ITEM_UPDATE / PRE_ITEM_DELETE / PRE_ITEM_PURGE on
+     * Asset_PeripheralAsset (direct connections). Connections are separate objects, so the asset
+     * hooks don't see them; but Transfer reads them live at receipt and, with keep_dc_*, moves
+     * connected items along. Connecting or disconnecting while either end is in transit is
+     * therefore refused. Transfer itself (receipt, under TransferGuard) may change them.
+     */
+    public static function preConnectionChange(CommonDBTM $link): void
+    {
+        if (!is_array($link->input) || TransferGuard::isActive()) {
+            return;
+        }
+
+        $ends = [];
+        foreach ([['itemtype_asset', 'items_id_asset'], ['itemtype_peripheral', 'items_id_peripheral']] as [$type_field, $id_field]) {
+            $itemtype = (string) ($link->input[$type_field] ?? $link->fields[$type_field] ?? '');
+            $items_id = (int) ($link->input[$id_field] ?? $link->fields[$id_field] ?? 0);
+            if ($itemtype !== '' && $items_id > 0) {
+                $ends[] = [$itemtype, $items_id];
+            }
+            // An update may also move the link away from the end it had.
+            $old_type = (string) ($link->fields[$type_field] ?? '');
+            $old_id   = (int) ($link->fields[$id_field] ?? 0);
+            if ($old_type !== '' && $old_id > 0) {
+                $ends[] = [$old_type, $old_id];
+            }
+        }
+
+        foreach ($ends as [$itemtype, $items_id]) {
+            $lock = TransitLock::get($itemtype, $items_id);
+            if ($lock === null) {
+                continue;
+            }
+            $link->input = false;
+            $item = getItemForItemtype($itemtype);
+            if ($item && $item->getFromDB($items_id)) {
+                self::reportBlocked(
+                    $item,
+                    self::getShipmentReference((int) $lock['plugin_transitmanager_shipments_items_id']),
+                    __('Connection change blocked: this item is in transit (shipment %s).', 'transitmanager')
+                );
+            }
+            return;
+        }
+    }
+
     private static function reportBlocked(CommonDBTM $item, string $reference, string $message_format): void
     {
         $message = sprintf($message_format, $reference);

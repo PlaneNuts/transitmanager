@@ -25,7 +25,6 @@ use Glpi\Exception\Http\BadRequestHttpException;
 use GlpiPlugin\Transitmanager\Config;
 use GlpiPlugin\Transitmanager\ItemLookup;
 use GlpiPlugin\Transitmanager\Shipment;
-use GlpiPlugin\Transitmanager\ShipScope;
 use GlpiPlugin\Transitmanager\ShipmentManager;
 
 if (!Plugin::isPluginActive('transitmanager') || !Shipment::canShip() || !Config::getInstance()->isReadyForShipping()) {
@@ -128,7 +127,7 @@ switch ((string) ($_POST['action'] ?? '')) {
         $items_id = (int) ($_POST['items_id'] ?? 0);
         $item     = in_array($itemtype, Config::getInstance()->getItemtypes(), true) ? getItemForItemtype($itemtype) : null;
         // Outside the ship scope looks exactly like "not found": no name is disclosed.
-        if (!$item || $items_id <= 0 || !$item->getFromDB($items_id) || !ShipScope::covers($item->getEntityID())) {
+        if (!$item || $items_id <= 0 || !$item->getFromDB($items_id) || !ShipmentManager::isInShipScope($item)) {
             $respond(['status' => 'error', 'message' => __('Item not found.', 'transitmanager')]);
             break;
         }

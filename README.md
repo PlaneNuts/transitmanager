@@ -8,8 +8,8 @@ transfer logic move them. Nobody's permissions change.
 The design specification (`SPEC.md`, referenced by section in comments) is kept outside this repository.
 
 - GLPI 11.0.x (tested target: 11.0.14), PHP 8.2+
-- Status: **P5 (0.7.0)**: ship, scan, receive, refuse, resolve, notifications, overdue reminders,
-  attachments. P6 (hardening and release) is next.
+- Status: **1.0.0**: ship, scan, receive, refuse, resolve, notifications, overdue reminders,
+  attachments, audit.
 
 ## Install
 
@@ -41,7 +41,7 @@ Uninstalling removes the plugin's tables, rights and history rows.
 | Configuration: Read / Update | Plugin configuration page |
 
 **Receive** is evaluated on *every* profile the user holds for the destination entity (or a
-recursive parent), not only on the active profile. This is deliberate; see SPEC.md §12.2.
+recursive parent), not only on the active profile. This is deliberate; see *Known caveats*.
 
 ## Configuration (Setup > Plugins > Transit manager, or Plugins > Transit configuration)
 
@@ -55,7 +55,7 @@ recursive parent), not only on the active profile. This is deliberate; see SPEC.
 - **Allow inventory updates while in transit**: hardware data only. The entity, status,
   location and assignment never change.
 - **Require update right on the item to ship it**: off by default, as requested. Turning it on
-  is recommended (SPEC.md §12.3).
+  is recommended (see *Known caveats*).
 - **Destinations**: top-level entities only (default) or any entity.
 - **Scanning**: which identifiers a scanned code matches (serial, inventory, immobilization
   number), and an optional Fields plugin container and field (default `legacyinventoryids` /
@@ -139,6 +139,55 @@ mode) to be running.
 
 ## Known caveats
 
-See SPEC.md §7.3 and §12. In short: the plugin deliberately lets receivers trigger a transfer
-they couldn't run in core, the asset lock is hook-based, and some core behaviours it relies on
-are internal to GLPI 11.0 and must be re-checked on every GLPI upgrade.
+**How the lock works, and its limits**
+- The lock is enforced by plugin hooks on each shippable item type. It covers every path that
+  goes through GLPI's item layer: forms, bulk actions, both APIs, core transfers and inventory.
+  It does not cover direct SQL or direct database edits.
+- Direct connections (monitor, phone, printer, peripheral to a computer) can't be changed while
+  either end is in transit, because GLPI's transfer moves connected items with their host. Other
+  sub-objects are not locked: components, network ports, disks, software installations,
+  financial information, contracts and documents are separate item types. An inventory run that
+  tries to connect a device to an item in transit is refused and logged.
+- **If the plugin is disabled or uninstalled while shipments are open, the items are no longer
+  locked.** Re-enabling it restores the locks (they are stored in the database).
+- A blocked edit still makes GLPI's form show "Item updated" next to the plugin's warning,
+  and webhooks may receive an empty `update`: GLPI reports success even when a plugin vetoes the
+  change. Core's transfer page also prints "Operation successful" after a refused, rolled-back
+  transfer; the plugin's message explains the refusal.
+- Removing an item type from the configuration, or deactivating a custom asset definition,
+  does not unlock items of that type that are already in transit. A custom asset definition
+  created or activated while users are logged in is picked up from their next page load.
+
+**Deliberate differences from GLPI's usual rules** (each one was decided for this plugin)
+- Receivers trigger a transfer they could not run in core (no `transfer` right, no rights in the
+  source entity). They can only move the locked items of that shipment, to its fixed
+  destination, with the administrator's fixed transfer profile, and everything is logged. The
+  transfer profile decides what linked data (tickets, contracts, documents…) moves along:
+  choose it carefully.
+- The Receive right is read from **all** of a user's profiles, not only the active one. A user
+  whose active profile is Self-Service can still receive through another profile they hold.
+- Shipping needs the plugin's Ship right and READ on the item type, not UPDATE on the item,
+  unless *Require update right on the item to ship it* is turned on (recommended).
+- Senders see the names of possible destination entities, even ones they have no access to.
+- Shipping covers the active entity and all its sub-entities the profile covers, even without
+  "+" in the entity selector.
+- Attachments are served by the plugin to everyone who can view the shipment, bypassing GLPI's
+  Document right; only the shipment's own documents are served, and downloads are logged.
+  Uploading them doesn't require GLPI's Document right either (as with ticket attachments).
+- After a receipt, notifications switched off by GLPI's transfer code are switched back on for
+  the rest of the request, so the receipt mail is sent.
+
+**GLPI version**
+- Requires GLPI 11.0.x. Several GLPI internals the plugin depends on (transfer error handling,
+  notifications disabled by transfers, hook matching by exact item type, update veto) are not
+  public API: re-test receiving, cancelling a core transfer of an item in transit, and the
+  receipt notification after each GLPI upgrade.
+- Scan lookup on a Fields plugin container assumes the Fields plugin's table naming
+  `glpi_plugin_fields_<itemtype><container>` (for custom assets, the class name without
+  namespace separators). Item types without that table are skipped.
+
+## Translations
+
+`locales/transitmanager.pot` is the translation template, generated with
+`php tools/extract_pot.php` (no gettext tools needed). Create `locales/<lang>.po` from it with a
+PO editor and compile it to `locales/<lang>.mo`.

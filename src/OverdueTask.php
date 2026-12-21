@@ -26,6 +26,11 @@ use Log;
 class OverdueTask extends CommonGLPI
 {
     public const TASK_NAME           = 'TransitOverdue';
+    /**
+     * A claim older than this is considered abandoned. Receipt line updates are conditional on
+     * the status read under the claim, so even a receipt still running after this delay can't
+     * overwrite another one: the slower one rolls back.
+     */
     public const STALE_CLAIM_MINUTES = 15;
 
     /** Shipments that can still be late: something is still expected to arrive. */
