@@ -1,0 +1,99 @@
+{#
+ # transitmanager plugin for GLPI: configuration form (SPEC.md §8.8)
+ #}
+{% import 'components/form/fields_macros.html.twig' as fields %}
+
+{% set disabled = not can_edit %}
+{% set state_options = {
+    'entity': 0,
+    'condition': {'glpi_states.is_recursive': 1},
+    'display_emptychoice': true,
+    'emptylabel': __('Do not change', 'transitmanager'),
+    'disabled': disabled,
+} %}
+
+<div class="container-fluid">
+    {% if not ready_for_shipping %}
+        <div class="alert alert-warning d-flex align-items-center" role="alert">
+            <i class="ti ti-alert-triangle me-2"></i>
+            <span>{{ __('Shipping is disabled until a transfer profile is selected.', 'transitmanager') }}</span>
+        </div>
+    {% endif %}
+
+    <form method="post" action="{{ form_url }}">
+        <input type="hidden" name="_glpi_csrf_token" value="{{ csrf_token() }}">
+
+        <div class="card mb-3">
+            <div class="card-header">
+                <h3 class="card-title">
+                    <i class="ti ti-truck-delivery me-2"></i>{{ __('Shipping', 'transitmanager') }}
+                </h3>
+            </div>
+            <div class="card-body row">
+                {{ fields.dropdownArrayField('itemtypes', null, allowed_itemtypes, __('Item types that can be shipped', 'transitmanager'), {
+                    'multiple': true,
+                    'values': itemtypes,
+                    'disabled': disabled,
+                    'helper': __('Core hardware and active custom asset definitions that GLPI can transfer.', 'transitmanager'),
+                }) }}
+
+                {{ fields.dropdownField('Transfer', 'transfers_id', item.fields['transfers_id'], __('Transfer profile used on receipt', 'transitmanager'), {
+                    'display_emptychoice': true,
+                    'disabled': disabled,
+                    'helper': __('Decides what happens to linked tickets, contracts, documents, software, connections… (Administration > Transfer). Receivers cannot change it.', 'transitmanager'),
+                }) }}
+
+                {{ fields.numberField('overdue_days', item.fields['overdue_days'], __('Overdue after (days)', 'transitmanager'), {
+                    'min': overdue_days_min,
+                    'max': overdue_days_max,
+                    'disabled': disabled,
+                    'helper': __('Used when a shipment has no expected arrival date.', 'transitmanager'),
+                }) }}
+            </div>
+        </div>
+
+        <div class="card mb-3">
+            <div class="card-header">
+                <h3 class="card-title">
+                    <i class="ti ti-flag me-2"></i>{{ __('Asset statuses', 'transitmanager') }}
+                </h3>
+            </div>
+            <div class="card-body row">
+                <div class="col-12 text-muted mb-2">
+                    {{ __('Only statuses of the root entity that are visible in child entities can be used.', 'transitmanager') }}
+                </div>
+                {{ fields.dropdownField('State', 'states_id_in_transit', item.fields['states_id_in_transit'], __('Status while in transit', 'transitmanager'), state_options) }}
+                {{ fields.dropdownField('State', 'states_id_received', item.fields['states_id_received'], __('Status on receipt', 'transitmanager'), state_options) }}
+                {{ fields.dropdownField('State', 'states_id_lost', item.fields['states_id_lost'], __('Status when marked lost', 'transitmanager'), state_options) }}
+            </div>
+        </div>
+
+        <div class="card mb-3">
+            <div class="card-header">
+                <h3 class="card-title">
+                    <i class="ti ti-shield-lock me-2"></i>{{ __('Security', 'transitmanager') }}
+                </h3>
+            </div>
+            <div class="card-body row">
+                {{ fields.dropdownYesNo('allow_inventory_updates', item.fields['allow_inventory_updates'], __('Allow inventory updates while in transit', 'transitmanager'), {
+                    'disabled': disabled,
+                    'helper': __('Inventory may still update hardware data, but never the entity, status, location or assignment.', 'transitmanager'),
+                }) }}
+
+                {{ fields.dropdownYesNo('require_item_update_right', item.fields['require_item_update_right'], __('Require update right on the item to ship it', 'transitmanager'), {
+                    'disabled': disabled,
+                    'helper': __('Recommended. When off, anyone with the Ship right who can see an asset can move it out of their entity.', 'transitmanager'),
+                }) }}
+            </div>
+        </div>
+
+        {% if can_edit %}
+            <div class="text-center mb-3">
+                <button type="submit" name="update" value="1" class="btn btn-primary">
+                    <i class="ti ti-device-floppy"></i>
+                    <span>{{ _x('button', 'Save') }}</span>
+                </button>
+            </div>
+        {% endif %}
+    </form>
+</div>

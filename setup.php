@@ -1,0 +1,87 @@
+<?php
+
+/**
+ * -------------------------------------------------------------------------
+ * transitmanager plugin for GLPI
+ * -------------------------------------------------------------------------
+ *
+ * Ship assets between entities: items stay "in transit" until a user with
+ * the Receive right in the destination entity confirms receipt, then GLPI's
+ * own Transfer moves them. See SPEC.md.
+ *
+ * -------------------------------------------------------------------------
+ */
+
+use Glpi\Plugin\Hooks;
+use GlpiPlugin\Transitmanager\Menu;
+use GlpiPlugin\Transitmanager\Profile as TransitProfile;
+
+define('PLUGIN_TRANSITMANAGER_VERSION', '0.1.0');
+
+// Minimal GLPI version, inclusive
+define('PLUGIN_TRANSITMANAGER_MIN_GLPI_VERSION', '11.0.0');
+// Maximum GLPI version, exclusive (see SPEC.md §11: internal Transfer behaviour must be re-checked on upgrade)
+define('PLUGIN_TRANSITMANAGER_MAX_GLPI_VERSION', '11.0.99');
+
+/**
+ * Init hooks of the plugin.
+ */
+function plugin_init_transitmanager(): void
+{
+    /** @var array $PLUGIN_HOOKS */
+    global $PLUGIN_HOOKS;
+
+    // GLPI 11 enforces CSRF on every non-GET request through CheckCsrfListener and sets
+    // the csrf_compliant hook itself (HookManager), so nothing to declare here.
+
+    Plugin::registerClass(TransitProfile::class, ['addtabon' => Profile::class]);
+
+    // Rights are checked where it matters (Menu::getMenuContent(), front/config.form.php):
+    // the session may not be fully loaded when plugins are initialised.
+    $PLUGIN_HOOKS[Hooks::CONFIG_PAGE]['transitmanager'] = 'front/config.form.php';
+    $PLUGIN_HOOKS[Hooks::MENU_TOADD]['transitmanager']  = ['plugins' => Menu::class];
+}
+
+/**
+ * Get the name and the version of the plugin.
+ */
+function plugin_version_transitmanager(): array
+{
+    return [
+        'name'         => __('Transit manager', 'transitmanager'),
+        'version'      => PLUGIN_TRANSITMANAGER_VERSION,
+        'author'       => 'Terrell Eaton',
+        'license'      => 'GPLv3',
+        'homepage'     => '',
+        'requirements' => [
+            'glpi' => [
+                'min' => PLUGIN_TRANSITMANAGER_MIN_GLPI_VERSION,
+                'max' => PLUGIN_TRANSITMANAGER_MAX_GLPI_VERSION,
+            ],
+            'php' => [
+                'min' => '8.2',
+            ],
+        ],
+    ];
+}
+
+/**
+ * Check pre-requisites before install.
+ */
+function plugin_transitmanager_check_prerequisites(): bool
+{
+    return true;
+}
+
+/**
+ * Check configuration process.
+ *
+ * The plugin is usable once installed; shipping itself is refused until a
+ * transfer profile is chosen (see Config::isReadyForShipping()).
+ *
+ * @param bool $verbose Whether to display message on failure
+ */
+function plugin_transitmanager_check_config($verbose = false): bool
+{
+    return true;
+}

@@ -1,0 +1,310 @@
+<?php
+
+/**
+ * -------------------------------------------------------------------------
+ * transitmanager plugin for GLPI
+ * -------------------------------------------------------------------------
+ */
+
+namespace GlpiPlugin\Transitmanager;
+
+use CommonDBTM;
+use Computer;
+use Glpi\Application\View\TemplateRenderer;
+use Glpi\Asset\AssetDefinitionManager;
+use Monitor;
+use NetworkEquipment;
+use Peripheral;
+use Phone;
+use Printer;
+use Session;
+use State;
+use Transfer;
+
+/**
+ * Plugin-wide configuration, stored as a single row (id = 1) in
+ * glpi_plugin_transitmanager_configs. See SPEC.md §3.4.
+ */
+class Config extends CommonDBTM
+{
+    public static $rightname = 'plugin_transitmanager_config';
+
+    public $dohistory = true;
+
+    public const CONFIG_ID = 1;
+
+    /** Core hardware itemtypes that may be shipped (SPEC §1, decision "item types"). */
+    public const CORE_ITEMTYPES = [
+        Computer::class,
+        Monitor::class,
+        NetworkEquipment::class,
+        Peripheral::class,
+        Phone::class,
+        Printer::class,
+    ];
+
+    /** State fields: all must be 0 (= do not change) or a State visible in every entity. */
+    public const STATE_FIELDS = ['states_id_in_transit', 'states_id_received', 'states_id_lost'];
+
+    public const OVERDUE_DAYS_MIN = 1;
+    public const OVERDUE_DAYS_MAX = 365;
+
+    /** Default values, also used by the installer to create the row. */
+    public static function getDefaults(): array
+    {
+        return [
+            'id'                        => self::CONFIG_ID,
+            'itemtypes'                 => json_encode(self::CORE_ITEMTYPES),
+            'transfers_id'              => 0,
+            'states_id_in_transit'      => 0,
+            'states_id_received'        => 0,
+            'states_id_lost'            => 0,
+            'overdue_days'              => 14,
+            'allow_inventory_updates'   => 1,
+            'require_item_update_right' => 0,
+        ];
+    }
+
+    public static function getTypeName($nb = 0)
+    {
+        return __('Transit manager configuration', 'transitmanager');
+    }
+
+    public static function getIcon()
+    {
+        return 'ti ti-settings';
+    }
+
+    /**
+     * Only READ and UPDATE make sense for a single-row configuration.
+     */
+    public function getRights($interface = 'central')
+    {
+        return [
+            READ   => __('Read'),
+            UPDATE => __('Update'),
+        ];
+    }
+
+    /**
+     * Load the configuration row. Returns defaults (not persisted) if the row is missing,
+     * which only happens if the installer did not run.
+     */
+    public static function getInstance(): self
+    {
+        $config = new self();
+        if (!$config->getFromDB(self::CONFIG_ID)) {
+            $config->fields = self::getDefaults();
+        }
+        return $config;
+    }
+
+    /**
+     * Itemtypes an admin is allowed to enable: core hardware plus active GLPI 11 custom
+     * asset definitions, restricted to what GLPI's Transfer knows how to move.
+     *
+     * @return array<class-string<CommonDBTM>, string> class => label
+     */
+    public static function getAllowedItemtypes(): array
+    {
+        $candidates = self::CORE_ITEMTYPES;
+
+        // ⚠11: custom assets are generated classes (Glpi\CustomAsset\*), see SPEC §11.1.
+        foreach (AssetDefinitionManager::getInstance()->getDefinitions(true) as $definition) {
+            $candidates[] = $definition->getAssetClassName();
+        }
+
+        $transferable = (new Transfer())->getItemtypes();
+
+        $allowed = [];
+        foreach ($candidates as $itemtype) {
+            if (in_array($itemtype, $transferable, true) && is_a($itemtype, CommonDBTM::class, true)) {
+                $allowed[$itemtype] = $itemtype::getTypeName(1);
+            }
+        }
+        return $allowed;
+    }
+
+    /**
+     * Configured itemtypes that are still allowed (a custom asset definition may have been
+     * deactivated since the configuration was saved).
+     *
+     * @return class-string<CommonDBTM>[]
+     */
+    public function getItemtypes(): array
+    {
+        $configured = json_decode((string) ($this->fields['itemtypes'] ?? '[]'), true);
+        if (!is_array($configured)) {
+            return [];
+        }
+        return array_values(array_intersect($configured, array_keys(self::getAllowedItemtypes())));
+    }
+
+    /**
+     * Shipping is refused until a transfer profile is configured (SPEC §3.4).
+     */
+    public function isReadyForShipping(): bool
+    {
+        $transfers_id = (int) ($this->fields['transfers_id'] ?? 0);
+        return $transfers_id > 0 && (new Transfer())->getFromDB($transfers_id);
+    }
+
+    /**
+     * Set when the last add/update input was rejected. Needed because CommonDBTM::update()
+     * still returns true when prepareInputForUpdate() returns false (SPEC.md F7).
+     */
+    private bool $validation_failed = false;
+
+    public function prepareInputForAdd($input)
+    {
+        return $this->validateInput($input);
+    }
+
+    public function prepareInputForUpdate($input)
+    {
+        return $this->validateInput($input);
+    }
+
+    public function hasValidationFailed(): bool
+    {
+        return $this->validation_failed;
+    }
+
+    /**
+     * Server-side validation of every configurable field. Only known keys are kept.
+     *
+     * @return array|false
+     */
+    private function validateInput(array $input): array|false
+    {
+        $clean = [];
+        $valid = true;
+
+        if (isset($input['id'])) {
+            $clean['id'] = (int) $input['id'];
+        }
+
+        if (array_key_exists('itemtypes', $input)) {
+            $requested = $input['itemtypes'];
+            if (is_string($requested)) {
+                $decoded   = json_decode($requested, true);
+                $requested = is_array($decoded) ? $decoded : [];
+            }
+            // Dropdown::showFromArray(multiple) posts an empty string when nothing is selected.
+            $requested = array_values(array_filter(
+                is_array($requested) ? $requested : [],
+                static fn($value) => is_string($value) && $value !== ''
+            ));
+
+            $allowed  = array_keys(self::getAllowedItemtypes());
+            $rejected = array_diff($requested, $allowed);
+            if ($rejected !== []) {
+                Session::addMessageAfterRedirect(
+                    htmlescape(sprintf(
+                        __('These item types cannot be shipped: %s', 'transitmanager'),
+                        implode(', ', $rejected)
+                    )),
+                    false,
+                    ERROR
+                );
+                $valid = false;
+            }
+            $clean['itemtypes'] = json_encode(array_values(array_intersect($requested, $allowed)));
+        }
+
+        if (array_key_exists('transfers_id', $input)) {
+            $transfers_id = (int) $input['transfers_id'];
+            if ($transfers_id < 0 || ($transfers_id > 0 && !(new Transfer())->getFromDB($transfers_id))) {
+                Session::addMessageAfterRedirect(
+                    __s('The selected transfer profile does not exist.', 'transitmanager'),
+                    false,
+                    ERROR
+                );
+                $valid = false;
+            }
+            $clean['transfers_id'] = max(0, $transfers_id);
+        }
+
+        foreach (self::STATE_FIELDS as $field) {
+            if (!array_key_exists($field, $input)) {
+                continue;
+            }
+            $states_id = (int) $input[$field];
+            if ($states_id > 0 && !self::isStateUsableEverywhere($states_id)) {
+                Session::addMessageAfterRedirect(
+                    __s('Statuses must be defined in the root entity and be visible in child entities.', 'transitmanager'),
+                    false,
+                    ERROR
+                );
+                $valid = false;
+            }
+            $clean[$field] = max(0, $states_id);
+        }
+
+        if (array_key_exists('overdue_days', $input)) {
+            $days = (int) $input['overdue_days'];
+            if ($days < self::OVERDUE_DAYS_MIN || $days > self::OVERDUE_DAYS_MAX) {
+                Session::addMessageAfterRedirect(
+                    htmlescape(sprintf(
+                        __('Overdue delay must be between %1$d and %2$d days.', 'transitmanager'),
+                        self::OVERDUE_DAYS_MIN,
+                        self::OVERDUE_DAYS_MAX
+                    )),
+                    false,
+                    ERROR
+                );
+                $valid = false;
+            }
+            $clean['overdue_days'] = $days;
+        }
+
+        foreach (['allow_inventory_updates', 'require_item_update_right'] as $flag) {
+            if (array_key_exists($flag, $input)) {
+                $clean[$flag] = (int) (bool) $input[$flag];
+            }
+        }
+
+        $this->validation_failed = !$valid;
+        return $valid ? $clean : false;
+    }
+
+    /**
+     * The in-transit / received / lost statuses are applied to assets of any entity, so the
+     * State must live in the root entity and be recursive.
+     */
+    private static function isStateUsableEverywhere(int $states_id): bool
+    {
+        $state = new State();
+        return $state->getFromDB($states_id)
+            && (int) $state->fields['entities_id'] === 0
+            && (int) $state->fields['is_recursive'] === 1;
+    }
+
+    /**
+     * Render the configuration form (front/config.form.php).
+     */
+    public function showConfigForm(): void
+    {
+        $allowed = self::getAllowedItemtypes();
+
+        TemplateRenderer::getInstance()->display('@transitmanager/config.html.twig', [
+            'item'               => $this,
+            'can_edit'           => self::canUpdate(),
+            'allowed_itemtypes'  => $allowed,
+            'itemtypes'          => $this->getItemtypes(),
+            'ready_for_shipping' => $this->isReadyForShipping(),
+            'overdue_days_min'   => self::OVERDUE_DAYS_MIN,
+            'overdue_days_max'   => self::OVERDUE_DAYS_MAX,
+            'form_url'           => self::getConfigFormUrl(),
+        ]);
+    }
+
+    public static function getConfigFormUrl(bool $full = true): string
+    {
+        /** @var array $CFG_GLPI */
+        global $CFG_GLPI;
+
+        $path = '/plugins/transitmanager/front/config.form.php';
+        return $full ? $CFG_GLPI['root_doc'] . $path : $path;
+    }
+}
