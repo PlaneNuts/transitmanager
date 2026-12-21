@@ -8,7 +8,8 @@ transfer logic move them. Nobody's permissions change.
 The design specification (`SPEC.md`, referenced by section in comments) is kept outside this repository.
 
 - GLPI 11.0.x (tested target: 11.0.14), PHP 8.2+
-- Status: **P3 + scan to ship (0.5.0)**. Notifications and the overdue cron arrive in P4.
+- Status: **P4 (0.6.0)**: ship, scan, receive, refuse, resolve, notifications, overdue reminders.
+  Attachments and audit arrive in P5.
 
 ## Install
 
@@ -103,6 +104,27 @@ While in transit an asset cannot be edited, deleted or transferred (including th
 transfers, the API and bulk actions). Inventory can still update hardware data, but never its
 entity, status, location or assignment. Blocked attempts are written to the asset's history and
 to `files/_log/transitmanager.log`.
+
+## Notifications
+
+Installed active, in English, under Setup > Notifications (type *Shipment*). Edit the templates
+or recipients there; reinstalling never overwrites them. Mail goes out only if GLPI
+notifications and email followups are enabled (Setup > Notifications).
+
+| Event | Default recipients |
+|---|---|
+| Items shipped | Receivers of the destination, sender |
+| Shipment or items cancelled | Receivers, sender |
+| Shipment received / partially received | Sender, Ship holders of the source |
+| Items refused | Sender |
+| Return of refused items acknowledged | Receivers |
+| Items marked lost | Receivers, Cancel-any supervisors |
+| Shipment overdue (daily) | Receivers, sender, supervisors |
+
+The automatic action **TransitOverdue** (Setup > Automatic actions) runs hourly. It flags
+overdue shipments, sends at most one reminder per shipment per day, and releases shipments stuck
+in *Being processed*. Like every GLPI automatic action it needs GLPI's cron (or the internal
+mode) to be running.
 
 ## Known caveats
 

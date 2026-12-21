@@ -47,6 +47,10 @@ final class Install
             self::grantConfigRightToInstaller();
         }
 
+        // 0.6.0 (P4): notifications and the automatic action, both idempotent.
+        NotificationInstaller::install();
+        OverdueTask::register();
+
         return true;
     }
 
@@ -66,7 +70,11 @@ final class Install
         // History rows of the plugin's own itemtypes would otherwise be orphaned.
         $DB->delete('glpi_logs', ['itemtype' => [Shipment::class, Config::class]]);
 
-        // P4/P5 will also remove: notifications + templates, cron task, Document_Item links.
+        NotificationInstaller::uninstall();
+        // GLPI also does this after uninstall; explicit so nothing is left if it changes.
+        \CronTask::unregister('transitmanager');
+
+        // P5 will also remove: Document_Item links.
 
         $migration->executeMigration();
         return true;

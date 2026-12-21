@@ -691,7 +691,10 @@ final class ShipmentManager
             throw new ShipmentException([__('The shipment could not be created. Nothing was changed.', 'transitmanager')]);
         }
 
-        // P4: raise the "shipped" notification for each shipment here, after commit.
+        // After commit: one "shipped" notification per shipment.
+        foreach ($shipments as $shipment) {
+            Notifier::raise(NotificationTargetShipment::EVENT_SHIPPED, $shipment->getID());
+        }
 
         uasort($shipments, static fn(Shipment $a, Shipment $b) => strnatcasecmp(
             Dropdown::getDropdownName('glpi_entities', (int) $a->fields['entities_id']),
@@ -723,7 +726,8 @@ final class ShipmentManager
         if (!$shipment->canCancel()) {
             throw new ShipmentException([__('You cannot cancel this shipment.', 'transitmanager')]);
         }
-        $reason = mb_substr(trim($reason), 0, 65535);
+        $reason          = mb_substr(trim($reason), 0, 65535);
+        $cancelled_lines = [];
 
         $DB->beginTransaction();
         try {
@@ -749,6 +753,7 @@ final class ShipmentManager
                 if ($to === null) {
                     continue;
                 }
+                $cancelled_lines[] = (int) $line['id'];
 
                 $DB->update(
                     Shipment_Item::getTable(),
@@ -795,7 +800,7 @@ final class ShipmentManager
             throw new ShipmentException([__('The shipment could not be cancelled. Nothing was changed.', 'transitmanager')]);
         }
 
-        // P4: raise the "cancelled" notification here, after commit.
+        Notifier::raise(NotificationTargetShipment::EVENT_CANCELLED, $shipments_id, $cancelled_lines, $reason);
 
         $shipment->getFromDB($shipments_id);
         return $shipment;

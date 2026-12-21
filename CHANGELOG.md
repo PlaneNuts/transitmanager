@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.6.0 (unreleased)
+
+### Added
+- P4: email notifications through GLPI's notification framework (Setup > Notifications), with
+  default notifications and English templates installed for eight events:
+
+  | Event | Default recipients |
+  |---|---|
+  | Items shipped | Receivers of the destination, sender |
+  | Shipment or items cancelled (whole shipment or single items) | Receivers, sender |
+  | Shipment received / partially received | Sender, Ship holders of the source |
+  | Items refused | Sender |
+  | Return of refused items acknowledged | Receivers |
+  | Items marked lost | Receivers, Cancel-any supervisors |
+  | Shipment overdue | Receivers, sender, supervisors |
+
+  Recipient types *Sender*, *Users with Receive for the destination*, *Users with Ship for the
+  source* and *Users with Cancel any* are resolved from the database across all profiles, like
+  the Receive right, so receivers get mail even without any right in the source entity.
+  Templates only use shipment data and item snapshots.
+- Automatic action *TransitOverdue* (hourly): flags overdue shipments (past the expected date,
+  or the configured number of days after shipping), sends one reminder per day while they stay
+  overdue, clears the flag when they no longer are, and releases shipments stuck in *Being
+  processed* for more than 15 minutes.
+
+### Changed
+- Install is idempotent for notifications: templates are matched by name, notifications by
+  event, and existing ones (possibly edited by an administrator) are never touched. Uninstall
+  removes them, their queued mails and the automatic action.
+
 ## 0.5.0 (unreleased)
 
 ### Added

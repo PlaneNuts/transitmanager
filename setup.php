@@ -17,9 +17,10 @@ use GlpiPlugin\Transitmanager\Config;
 use GlpiPlugin\Transitmanager\LockHooks;
 use GlpiPlugin\Transitmanager\Menu;
 use GlpiPlugin\Transitmanager\Profile as TransitProfile;
+use GlpiPlugin\Transitmanager\Shipment;
 use GlpiPlugin\Transitmanager\Shipment_Item;
 
-define('PLUGIN_TRANSITMANAGER_VERSION', '0.5.0');
+define('PLUGIN_TRANSITMANAGER_VERSION', '0.6.0');
 
 // Minimal GLPI version, inclusive
 define('PLUGIN_TRANSITMANAGER_MIN_GLPI_VERSION', '11.0.0');
@@ -53,6 +54,9 @@ function plugin_init_transitmanager(): void
     $itemtypes = Config::getItemtypesForInit();
 
     Plugin::registerClass(Shipment_Item::class, ['addtabon' => $itemtypes]);
+
+    // Notifications: the itemtype is the class name; GLPI finds NotificationTargetShipment from it.
+    Plugin::registerClass(Shipment::class, ['notificationtemplates_types' => true]);
 
     foreach ($itemtypes as $itemtype) {
         $PLUGIN_HOOKS[Hooks::PRE_ITEM_UPDATE]['transitmanager'][$itemtype] = [LockHooks::class, 'preItemUpdate'];

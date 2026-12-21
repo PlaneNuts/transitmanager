@@ -177,7 +177,13 @@ final class LineActionManager
             throw new ShipmentException([__('The action could not be completed. Nothing was changed.', 'transitmanager')]);
         }
 
-        // P4: raise the matching notification here, after commit.
+        // After commit (SPEC §6.3). A per-item cancel uses the "cancelled" event.
+        Notifier::raise(match ($action) {
+            Workflow::ACTION_REFUSE      => NotificationTargetShipment::EVENT_REFUSED,
+            Workflow::ACTION_CANCEL      => NotificationTargetShipment::EVENT_CANCELLED,
+            Workflow::ACTION_MARK_LOST   => NotificationTargetShipment::EVENT_LOST,
+            Workflow::ACTION_ACKNOWLEDGE => NotificationTargetShipment::EVENT_RETURNED,
+        }, $shipments_id, array_values($ticked), $reason);
 
         return count($names);
     }

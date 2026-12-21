@@ -309,6 +309,7 @@ final class ReceiptManager
 
         $received = [];
         $missing  = 0;
+        $final_status = Shipment::STATUS_PARTIALLY_RECEIVED;
         $DB->beginTransaction();
         try {
             // 5-7. Transfer once for every accepted line (connected items handled together by
@@ -387,7 +388,7 @@ final class ReceiptManager
             }
 
             // Status from the lines as written above (same transaction).
-            Workflow::finish($shipments_id);
+            $final_status = Workflow::finish($shipments_id);
 
             $message = sprintf(__('%d item(s) received', 'transitmanager'), count($received));
             if ($missing > 0) {
@@ -422,7 +423,15 @@ final class ReceiptManager
             ));
         }
 
-        // P4: raise "received" / "partially_received" here, after commit (config restored above).
+        // After commit, and after the notification settings switched off by moveItems() were
+        // restored (finally block above): SPEC §6.3, F4.
+        Notifier::raise(
+            $final_status === Shipment::STATUS_RECEIVED
+                ? NotificationTargetShipment::EVENT_RECEIVED
+                : NotificationTargetShipment::EVENT_PARTIALLY_RECEIVED,
+            $shipments_id,
+            array_keys($received)
+        );
 
         return [
             'received' => count($received),

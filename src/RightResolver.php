@@ -101,6 +101,59 @@ final class RightResolver
         return self::getReceivableEntities((int) Session::getLoginUserID()) !== [];
     }
 
+    /**
+     * Users holding a plugin right bit (Ship, Receive, Cancel any) through any profile that covers
+     * the entity: directly, or through a recursive authorisation on an ancestor. Same validity
+     * rules as getReceivableEntities(). Used to resolve notification recipients (SPEC §9).
+     *
+     * @return array<int, string> users_id => language ('' = default)
+     */
+    public static function getUsersWithRight(int $bit, int $entities_id): array
+    {
+        /** @var \DBmysql $DB */
+        global $DB;
+
+        if ($entities_id < 0) {
+            return [];
+        }
+
+        $now       = $_SESSION['glpi_currenttime'] ?? date('Y-m-d H:i:s');
+        $pu        = Profile_User::getTable();
+        $pr        = ProfileRight::getTable();
+        $users     = User::getTable();
+        $ancestors = array_map('intval', array_values(getAncestorsOf('glpi_entities', $entities_id)));
+
+        $coverage = [["$pu.entities_id" => $entities_id]];
+        if ($ancestors !== []) {
+            $coverage[] = ["$pu.entities_id" => $ancestors, "$pu.is_recursive" => 1];
+        }
+
+        $result = [];
+        foreach (
+            $DB->request([
+                'SELECT'     => ["$users.id", "$users.language"],
+                'DISTINCT'   => true,
+                'FROM'       => $pu,
+                'INNER JOIN' => [
+                    $pr    => ['ON' => [$pr => 'profiles_id', $pu => 'profiles_id']],
+                    $users => ['ON' => [$users => 'id', $pu => 'users_id']],
+                ],
+                'WHERE'      => [
+                    "$pr.name"          => Shipment::$rightname,
+                    "$pr.rights"        => ['&', $bit],
+                    "$users.is_active"  => 1,
+                    "$users.is_deleted" => 0,
+                    ['OR' => $coverage],
+                    ['OR' => [["$users.begin_date" => null], ["$users.begin_date" => ['<', $now]]]],
+                    ['OR' => [["$users.end_date" => null], ["$users.end_date" => ['>', $now]]]],
+                ],
+            ]) as $row
+        ) {
+            $result[(int) $row['id']] = (string) ($row['language'] ?? '');
+        }
+        return $result;
+    }
+
     public static function clearCache(): void
     {
         self::$cache = [];
