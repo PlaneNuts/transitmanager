@@ -12,9 +12,7 @@ use CommonGLPI;
 use Session;
 
 /**
- * Plugins > Transit menu entry (SPEC.md §8.10).
- *
- * P0 stub: only the configuration page exists. Outgoing / Incoming lists are added in P1/P2.
+ * Plugins > Transit menu entry (SPEC.md §8.10). Incoming is added in P2.
  */
 class Menu extends CommonGLPI
 {
@@ -30,7 +28,7 @@ class Menu extends CommonGLPI
 
     public static function canView(): bool
     {
-        return Session::haveRight(Config::$rightname, READ);
+        return Shipment::canView() || Session::haveRight(Config::$rightname, READ);
     }
 
     public static function getMenuContent()
@@ -39,19 +37,38 @@ class Menu extends CommonGLPI
             return false;
         }
 
-        $config_url = Config::getConfigFormUrl(false);
+        $options = [];
+
+        if (Shipment::canView()) {
+            $outgoing = [
+                'title' => __('Outgoing shipments', 'transitmanager'),
+                'page'  => Shipment::getSearchURL(false),
+                'icon'  => Shipment::getIcon(),
+                'links' => [
+                    'search' => Shipment::getSearchURL(false),
+                ],
+            ];
+            if (Shipment::canShip()) {
+                $outgoing['links']['add'] = Shipment::getFormURL(false) . '?ship=1';
+            }
+            $options['outgoing'] = $outgoing;
+        }
+
+        if (Session::haveRight(Config::$rightname, READ)) {
+            $options['config'] = [
+                'title' => __('Configuration'),
+                'page'  => Config::getConfigFormUrl(false),
+                'icon'  => Config::getIcon(),
+            ];
+        }
+
+        $first = reset($options);
 
         return [
             'title'   => self::getMenuName(),
-            'page'    => $config_url,
+            'page'    => $first['page'],
             'icon'    => self::getIcon(),
-            'options' => [
-                'config' => [
-                    'title' => __('Configuration'),
-                    'page'  => $config_url,
-                    'icon'  => Config::getIcon(),
-                ],
-            ],
+            'options' => $options,
         ];
     }
 }

@@ -92,11 +92,23 @@ class Config extends CommonDBTM
      */
     public static function getInstance(): self
     {
-        $config = new self();
-        if (!$config->getFromDB(self::CONFIG_ID)) {
-            $config->fields = self::getDefaults();
+        if (self::$instance === null) {
+            $config = new self();
+            if (!$config->getFromDB(self::CONFIG_ID)) {
+                $config->fields = self::getDefaults();
+            }
+            self::$instance = $config;
         }
-        return $config;
+        return self::$instance;
+    }
+
+    /** Per-request cache: the lock hooks read the configuration on every asset update. */
+    private static ?self $instance = null;
+
+    public function post_updateItem($history = true)
+    {
+        self::$instance = null;
+        parent::post_updateItem($history);
     }
 
     /**
@@ -138,6 +150,26 @@ class Config extends CommonDBTM
             return [];
         }
         return array_values(array_intersect($configured, array_keys(self::getAllowedItemtypes())));
+    }
+
+    /**
+     * Configured itemtypes for plugin_init: reads the stored list only. It must not call
+     * getAllowedItemtypes(), because plugin init runs before GLPI boots the custom asset
+     * definitions (Kernel listener order: InitializePlugins 110, CustomObjectsBoot 100).
+     * The custom asset autoloader is registered earlier (160), so class_exists() works.
+     *
+     * @return class-string<CommonDBTM>[]
+     */
+    public static function getItemtypesForInit(): array
+    {
+        $configured = json_decode((string) (self::getInstance()->fields['itemtypes'] ?? '[]'), true);
+        if (!is_array($configured)) {
+            return [];
+        }
+        return array_values(array_filter(
+            $configured,
+            static fn($itemtype) => is_string($itemtype) && class_exists($itemtype) && is_a($itemtype, CommonDBTM::class, true)
+        ));
     }
 
     /**

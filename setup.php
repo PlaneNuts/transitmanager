@@ -13,10 +13,13 @@
  */
 
 use Glpi\Plugin\Hooks;
+use GlpiPlugin\Transitmanager\Config;
+use GlpiPlugin\Transitmanager\LockHooks;
 use GlpiPlugin\Transitmanager\Menu;
 use GlpiPlugin\Transitmanager\Profile as TransitProfile;
+use GlpiPlugin\Transitmanager\Shipment_Item;
 
-define('PLUGIN_TRANSITMANAGER_VERSION', '0.1.0');
+define('PLUGIN_TRANSITMANAGER_VERSION', '0.2.0');
 
 // Minimal GLPI version, inclusive
 define('PLUGIN_TRANSITMANAGER_MIN_GLPI_VERSION', '11.0.0');
@@ -36,10 +39,32 @@ function plugin_init_transitmanager(): void
 
     Plugin::registerClass(TransitProfile::class, ['addtabon' => Profile::class]);
 
-    // Rights are checked where it matters (Menu::getMenuContent(), front/config.form.php):
-    // the session may not be fully loaded when plugins are initialised.
+    // Rights are checked where it matters (Menu::getMenuContent(), front/*.php).
     $PLUGIN_HOOKS[Hooks::CONFIG_PAGE]['transitmanager'] = 'front/config.form.php';
     $PLUGIN_HOOKS[Hooks::MENU_TOADD]['transitmanager']  = ['plugins' => Menu::class];
+
+    if (!Plugin::isPluginActive('transitmanager')) {
+        // Not installed / not active: the tables may not exist, don't touch the database.
+        return;
+    }
+
+    // Lock hooks and the Transit tab, once per configured itemtype: Plugin::doHook() matches
+    // itemtypes exactly, so custom asset classes need their own entries (SPEC.md F10, §11.1).
+    $itemtypes = Config::getItemtypesForInit();
+
+    Plugin::registerClass(Shipment_Item::class, ['addtabon' => $itemtypes]);
+
+    foreach ($itemtypes as $itemtype) {
+        $PLUGIN_HOOKS[Hooks::PRE_ITEM_UPDATE]['transitmanager'][$itemtype] = [LockHooks::class, 'preItemUpdate'];
+        $PLUGIN_HOOKS[Hooks::PRE_ITEM_DELETE]['transitmanager'][$itemtype] = [LockHooks::class, 'preItemDelete'];
+        $PLUGIN_HOOKS[Hooks::PRE_ITEM_PURGE]['transitmanager'][$itemtype]  = [LockHooks::class, 'preItemDelete'];
+    }
+
+    // CSP-safe confirmation dialogs (public/js/transitmanager.js).
+    $PLUGIN_HOOKS[Hooks::ADD_JAVASCRIPT]['transitmanager'] = ['js/transitmanager.js'];
+
+    // "Ship to another entity" on asset lists: see plugin_transitmanager_MassiveActions() in hook.php.
+    $PLUGIN_HOOKS[Hooks::USE_MASSIVE_ACTION]['transitmanager'] = true;
 }
 
 /**

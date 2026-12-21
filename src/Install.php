@@ -127,6 +127,7 @@ final class Install
                 `items_id` int unsigned NOT NULL DEFAULT '0',
                 `line_status` varchar(32) NOT NULL DEFAULT 'in_transit',
                 `previous_states_id` int unsigned NOT NULL DEFAULT '0',
+                `applied_states_id` int unsigned NOT NULL DEFAULT '0',
                 `snapshot` longtext,
                 `is_connected_to` int unsigned NOT NULL DEFAULT '0',
                 `users_id_receiver` int unsigned NOT NULL DEFAULT '0',
@@ -141,6 +142,7 @@ final class Install
                 KEY `plugin_transitmanager_shipments_id` (`plugin_transitmanager_shipments_id`),
                 KEY `item` (`itemtype`, `items_id`),
                 KEY `line_status` (`line_status`),
+                KEY `applied_states_id` (`applied_states_id`),
                 KEY `is_connected_to` (`is_connected_to`),
                 KEY `users_id_receiver` (`users_id_receiver`),
                 KEY `receipt_locations_id` (`receipt_locations_id`),
@@ -189,11 +191,14 @@ final class Install
     }
 
     /**
-     * Schema changes between plugin versions go here, as Migration calls.
-     * Nothing yet: 0.1.0 is the first schema.
+     * Schema changes between plugin versions, as Migration calls. Each step is idempotent
+     * (Migration::addField/addKey skip existing fields and keys).
      */
     private static function upgradeTables(Migration $migration): void
     {
+        // 0.2.0: status the plugin applied while in transit, so cancel only restores what it changed.
+        $migration->addField(self::TABLE_ITEMS, 'applied_states_id', 'fkey', ['after' => 'previous_states_id']);
+        $migration->addKey(self::TABLE_ITEMS, 'applied_states_id');
     }
 
     private static function createDefaultConfig(): void

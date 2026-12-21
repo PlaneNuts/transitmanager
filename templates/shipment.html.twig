@@ -1,0 +1,138 @@
+{#
+ # transitmanager plugin for GLPI: shipment page, main tab (SPEC.md §8.6)
+ # Lines are shown from their snapshot only: people on the receiving side must not see
+ # live data from the source entity.
+ #}
+{% set status_class = {
+    'in_transit': 'bg-blue-lt',
+    'receiving': 'bg-blue-lt',
+    'received': 'bg-green-lt',
+    'partially_received': 'bg-yellow-lt',
+    'refused': 'bg-red-lt',
+    'cancelled': 'bg-secondary-lt',
+    'closed': 'bg-secondary-lt',
+} %}
+
+<div class="container-fluid">
+    <div class="card mb-3">
+        <div class="card-header">
+            <h3 class="card-title">
+                <i class="ti ti-truck-delivery me-2"></i>{{ item.fields['name'] }}
+                <span class="badge {{ status_class[item.fields['status']] ?? 'bg-secondary-lt' }} ms-2">{{ status }}</span>
+                {% if item.fields['is_overdue'] %}
+                    <span class="badge bg-red-lt ms-1">{{ __('Overdue', 'transitmanager') }}</span>
+                {% endif %}
+            </h3>
+        </div>
+        <div class="card-body">
+            <dl class="row mb-0">
+                <dt class="col-sm-3">{{ __('Source entity', 'transitmanager') }}</dt>
+                <dd class="col-sm-9">{{ source }}</dd>
+
+                <dt class="col-sm-3">{{ __('Destination entity', 'transitmanager') }}</dt>
+                <dd class="col-sm-9">{{ destination }}</dd>
+
+                <dt class="col-sm-3">{{ __('Sender', 'transitmanager') }}</dt>
+                <dd class="col-sm-9">{{ sender }}</dd>
+
+                <dt class="col-sm-3">{{ __('Shipped on', 'transitmanager') }}</dt>
+                <dd class="col-sm-9">{{ item.fields['date_shipped']|formatted_datetime }}</dd>
+
+                {% if item.fields['carrier'] is not empty %}
+                    <dt class="col-sm-3">{{ __('Carrier', 'transitmanager') }}</dt>
+                    <dd class="col-sm-9">{{ item.fields['carrier'] }}</dd>
+                {% endif %}
+
+                {% if item.fields['tracking_number'] is not empty %}
+                    <dt class="col-sm-3">{{ __('Tracking number', 'transitmanager') }}</dt>
+                    <dd class="col-sm-9">{{ item.fields['tracking_number'] }}</dd>
+                {% endif %}
+
+                {% if item.fields['expected_date'] is not empty %}
+                    <dt class="col-sm-3">{{ __('Expected arrival', 'transitmanager') }}</dt>
+                    <dd class="col-sm-9">{{ item.fields['expected_date']|formatted_date }}</dd>
+                {% endif %}
+
+                {% if item.fields['comment'] is not empty %}
+                    <dt class="col-sm-3">{{ __('Packing note', 'transitmanager') }}</dt>
+                    <dd class="col-sm-9" style="white-space: pre-line">{{ item.fields['comment'] }}</dd>
+                {% endif %}
+
+                {% if item.fields['date_closed'] is not empty %}
+                    <dt class="col-sm-3">{{ __('Closed on', 'transitmanager') }}</dt>
+                    <dd class="col-sm-9">{{ item.fields['date_closed']|formatted_datetime }}{% if closer %} ({{ closer }}){% endif %}</dd>
+                {% endif %}
+
+                {% if item.fields['close_reason'] is not empty %}
+                    <dt class="col-sm-3">{{ __('Reason', 'transitmanager') }}</dt>
+                    <dd class="col-sm-9" style="white-space: pre-line">{{ item.fields['close_reason'] }}</dd>
+                {% endif %}
+            </dl>
+        </div>
+    </div>
+
+    <div class="card mb-3">
+        <div class="card-header">
+            <h3 class="card-title"><i class="ti ti-packages me-2"></i>{{ __('Items', 'transitmanager') }}</h3>
+        </div>
+        <div class="card-body p-0">
+            <table class="table table-hover table-card mb-0">
+                <thead>
+                    <tr>
+                        <th>{{ __('Type') }}</th>
+                        <th>{{ __('Name') }}</th>
+                        <th>{{ __('Serial number') }}</th>
+                        <th>{{ __('Inventory number') }}</th>
+                        <th>{{ __('Model') }}</th>
+                        <th>{{ __('Manufacturer') }}</th>
+                        <th>{{ __('Status') }}</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for line in lines %}
+                        <tr>
+                            <td>{{ line.snapshot.type_label ?? line.itemtype }}</td>
+                            <td>
+                                {{ line.snapshot.name ?? ('#' ~ line.items_id) }}
+                                {% if line.is_connected_to %}
+                                    <i class="ti ti-plug-connected text-muted ms-1" title="{{ __('Connected item', 'transitmanager') }}"></i>
+                                {% endif %}
+                            </td>
+                            <td>{{ line.snapshot.serial ?? '' }}</td>
+                            <td>{{ line.snapshot.otherserial ?? '' }}</td>
+                            <td>{{ line.snapshot.model ?? '' }}</td>
+                            <td>{{ line.snapshot.manufacturer ?? '' }}</td>
+                            <td>{{ line.status_label }}</td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    {% if can_cancel %}
+        <div class="card mb-3 border-danger">
+            <div class="card-header">
+                <h3 class="card-title"><i class="ti ti-circle-x me-2"></i>{{ __('Cancel this shipment', 'transitmanager') }}</h3>
+            </div>
+            <div class="card-body">
+                <form method="post" action="{{ form_url }}">
+                    <input type="hidden" name="_glpi_csrf_token" value="{{ csrf_token() }}">
+                    <input type="hidden" name="id" value="{{ item.fields['id'] }}">
+                    <p class="text-muted">
+                        {{ __('The items stay in the source entity, are unlocked, and get their previous status back.', 'transitmanager') }}
+                    </p>
+                    <div class="mb-3">
+                        <label class="form-label" for="close_reason">{{ __('Reason (optional)', 'transitmanager') }}</label>
+                        <textarea class="form-control" id="close_reason" name="close_reason" rows="2"></textarea>
+                    </div>
+                    <button type="submit" name="cancel" value="1" class="btn btn-danger"
+                            data-transitmanager-confirm="{{ __('Cancel this shipment?', 'transitmanager') }}">
+                        <i class="ti ti-circle-x"></i>
+                        <span>{{ __('Cancel shipment', 'transitmanager') }}</span>
+                    </button>
+                </form>
+            </div>
+        </div>
+    {% endif %}
+</div>

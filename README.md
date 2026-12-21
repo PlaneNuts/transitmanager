@@ -8,7 +8,7 @@ transfer logic move them. Nobody's permissions change.
 The design specification (`SPEC.md`, referenced by section in comments) is kept outside this repository.
 
 - GLPI 11.0.x (tested target: 11.0.14), PHP 8.2+
-- Status: **P0 (skeleton)**. Install, rights and configuration only; shipping arrives in P1.
+- Status: **P1 (ship, lock, cancel)**. Receiving arrives in P2.
 
 ## Install
 
@@ -55,6 +55,20 @@ recursive parent), not only on the active profile. This is deliberate; see SPEC.
   location and assignment never change.
 - **Require update right on the item to ship it**: off by default, as requested. Turning it on
   is recommended (SPEC.md §12.3).
+
+## Using it (P1)
+
+- **Ship one asset:** open the asset, *Transit* tab, *Ship to another entity*.
+- **Ship several:** select them in an asset list, bulk action *Ship to another entity*.
+  Peripherals connected to a shipped computer are offered pre-ticked.
+- **Follow shipments:** Plugins > Transit > *Outgoing shipments*.
+- **Cancel:** open the shipment. The sender, anyone with *Ship* in the source entity, or a
+  *Cancel any* supervisor can cancel. Items get their previous status back.
+
+While in transit an asset cannot be edited, deleted or transferred (including through core
+transfers, the API and bulk actions). Inventory can still update hardware data, but never its
+entity, status, location or assignment. Blocked attempts are written to the asset's history and
+to `files/_log/transitmanager.log`.
 
 ## Known caveats
 
