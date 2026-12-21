@@ -1,8 +1,60 @@
 {#
- # transitmanager plugin for GLPI: ship form (SPEC.md §8.3)
- # Everything posted here is rechecked on the server by ShipmentManager::ship().
+ # transitmanager plugin for GLPI: ship form with barcode scanning (SPEC.md §8.3)
+ # Rows come from the server (Transit tab, bulk action, re-ship) or from scans
+ # (ajax/lookup.php, public/js/transitmanager.js). Everything posted here is rechecked on the
+ # server by ShipmentManager::ship(). Items from several entities give one shipment per entity.
  #}
 {% import 'components/form/fields_macros.html.twig' as fields %}
+
+{% macro item_row(line) %}
+    {% set key = line.itemtype ~ ':' ~ line.items_id %}
+    {% set row_id = 'row_' ~ line.itemtype|replace({'\\': '_'}) ~ '_' ~ line.items_id %}
+    <tr data-transitmanager-row="{{ key }}" data-entity="{{ line.entities_id }}"
+        {% if line.host is not empty %}data-host="{{ line.host_key }}"{% endif %}>
+        <td>
+            {% if line.forced %}
+                <input type="hidden" name="items[{{ line.itemtype }}][]" value="{{ line.items_id }}">
+                <i class="ti ti-lock text-muted" title="{{ __('Moved with its host by the transfer profile', 'transitmanager') }}"></i>
+            {% elseif line.host is not empty %}
+                <input class="form-check-input" type="checkbox" checked id="{{ row_id }}"
+                       name="items[{{ line.itemtype }}][]" value="{{ line.items_id }}">
+            {% else %}
+                <input type="hidden" name="items[{{ line.itemtype }}][]" value="{{ line.items_id }}">
+                <i class="ti ti-check text-success" title="{{ __('Included', 'transitmanager') }}"></i>
+            {% endif %}
+        </td>
+        <td>{{ line.type_label }}</td>
+        <td>
+            <label {% if line.host is not empty and not line.forced %}for="{{ row_id }}"{% endif %}>{{ line.name }}</label>
+            {% if line.host is not empty %}
+                <span class="badge bg-secondary-lt ms-1">
+                    <i class="ti ti-plug-connected"></i>
+                    {{ __('connected to %s', 'transitmanager')|format(line.host) }}
+                </span>
+            {% endif %}
+            {% if line.reshipped_from is not empty %}
+                <span class="badge bg-yellow-lt ms-1">
+                    <i class="ti ti-refresh"></i>
+                    {{ __('missing from %s', 'transitmanager')|format(line.reshipped_from) }}
+                </span>
+            {% endif %}
+        </td>
+        <td>{{ line.serial }}</td>
+        <td>{{ line.otherserial }}</td>
+        <td>{{ line.model }}</td>
+        <td>{{ line.status }}</td>
+        <td>{{ line.source_entity }}</td>
+        <td class="text-end">
+            {% if line.host is empty and line.reship_line == 0 %}
+                <button type="button" class="btn btn-sm btn-ghost-danger" data-transitmanager-remove="{{ key }}"
+                        title="{{ __('Remove', 'transitmanager') }}" aria-label="{{ __('Remove', 'transitmanager') }}">
+                    <i class="ti ti-x"></i>
+                </button>
+            {% endif %}
+        </td>
+    </tr>
+{% endmacro %}
+{% import _self as ship %}
 
 <div class="container-fluid">
     {% if not ready %}
@@ -23,142 +75,134 @@
         </div>
     {% endif %}
 
-    {% if items is empty %}
-        <div class="alert alert-info" role="alert">
-            <i class="ti ti-info-circle me-2"></i>
-            {{ __('To ship assets, select them in an asset list and use the bulk action "Ship to another entity", or use the Transit tab of an asset.', 'transitmanager') }}
-        </div>
-        <a href="{{ list_url }}" class="btn btn-outline-secondary">
-            <i class="ti ti-arrow-left"></i>
-            <span>{{ __('Shipments', 'transitmanager') }}</span>
-        </a>
-    {% else %}
-        <form method="post" action="{{ form_url }}">
-            <input type="hidden" name="_glpi_csrf_token" value="{{ csrf_token() }}">
-            {% for line_id in reship %}
-                <input type="hidden" name="reship[]" value="{{ line_id }}">
-            {% endfor %}
+    <form method="post" action="{{ form_url }}" id="transitmanager-ship-form">
+        <input type="hidden" name="_glpi_csrf_token" value="{{ csrf_token() }}">
+        {% for line_id in reship %}
+            <input type="hidden" name="reship[]" value="{{ line_id }}">
+        {% endfor %}
 
-            <div class="card mb-3">
+        {% if ready %}
+            <div class="card mb-3" id="transitmanager-scan"
+                 data-lookup-url="{{ lookup_url }}"
+                 data-strings="{{ {
+                     'connected_to': __('connected to %s', 'transitmanager'),
+                     'locked': __('Moved with its host by the transfer profile', 'transitmanager'),
+                     'included': __('Included', 'transitmanager'),
+                     'remove': __('Remove', 'transitmanager'),
+                     'added': __('Added: %s', 'transitmanager'),
+                     'choose': __('Several items match "%s". Choose one:', 'transitmanager'),
+                     'error': __('The lookup failed. Reload the page and try again.', 'transitmanager'),
+                 }|json_encode }}">
                 <div class="card-header">
-                    <h3 class="card-title">
-                        <i class="ti ti-packages me-2"></i>
-                        {{ __('Items to ship from %s', 'transitmanager')|format(source) }}
-                    </h3>
+                    <h3 class="card-title"><i class="ti ti-barcode me-2"></i>{{ __('Scan items', 'transitmanager') }}</h3>
                 </div>
-                <div class="card-body p-0">
-                    <table class="table table-hover table-card mb-0">
-                        <thead>
-                            <tr>
-                                <th style="width: 3rem"></th>
-                                <th>{{ __('Type') }}</th>
-                                <th>{{ __('Name') }}</th>
-                                <th>{{ __('Serial number') }}</th>
-                                <th>{{ __('Inventory number') }}</th>
-                                <th>{{ __('Model') }}</th>
-                                <th>{{ __('Status') }}</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {% for line in items %}
-                                <tr>
-                                    <td>
-                                        <input type="hidden" name="items[{{ line.itemtype }}][]" value="{{ line.items_id }}">
-                                        <i class="ti ti-check text-success" title="{{ __('Included', 'transitmanager') }}"></i>
-                                    </td>
-                                    <td>{{ line.type_label }}</td>
-                                    <td>
-                                        {{ line.name }}
-                                        {% if line.reshipped_from is not empty %}
-                                            <span class="badge bg-yellow-lt ms-1">
-                                                <i class="ti ti-refresh"></i>
-                                                {{ __('missing from %s', 'transitmanager')|format(line.reshipped_from) }}
-                                            </span>
-                                        {% endif %}
-                                    </td>
-                                    <td>{{ line.serial }}</td>
-                                    <td>{{ line.otherserial }}</td>
-                                    <td>{{ line.model }}</td>
-                                    <td>{{ line.status }}</td>
-                                </tr>
-                            {% endfor %}
-                            {% for line in connected %}
-                                <tr>
-                                    <td>
-                                        {% if line.forced %}
-                                            <input type="hidden" name="items[{{ line.itemtype }}][]" value="{{ line.items_id }}">
-                                            <i class="ti ti-lock text-muted" title="{{ __('Moved with its host by the transfer profile', 'transitmanager') }}"></i>
-                                        {% else %}
-                                            <input class="form-check-input" type="checkbox" checked
-                                                   id="connected_{{ loop.index }}"
-                                                   name="items[{{ line.itemtype }}][]" value="{{ line.items_id }}">
-                                        {% endif %}
-                                    </td>
-                                    <td>{{ line.type_label }}</td>
-                                    <td>
-                                        <label for="connected_{{ loop.index }}">{{ line.name }}</label>
-                                        <span class="badge bg-secondary-lt ms-1">
-                                            <i class="ti ti-plug-connected"></i>
-                                            {{ __('connected to %s', 'transitmanager')|format(line.host) }}
-                                        </span>
-                                    </td>
-                                    <td>{{ line.serial }}</td>
-                                    <td>{{ line.otherserial }}</td>
-                                    <td>{{ line.model }}</td>
-                                    <td>{{ line.status }}</td>
-                                </tr>
-                            {% endfor %}
-                        </tbody>
-                    </table>
-                </div>
-                {% if connected is not empty %}
-                    <div class="card-footer text-muted">
-                        {{ __('Connected items are included by default. Untick those that stay behind.', 'transitmanager') }}
-                        {% if connected|filter(c => c.forced) is not empty %}
-                            <br>
-                            <i class="ti ti-lock"></i>
-                            {{ __('Locked items are always moved with their host by the configured transfer profile: to leave one behind, disconnect it first.', 'transitmanager') }}
-                        {% endif %}
+                <div class="card-body">
+                    <div class="input-group">
+                        <span class="input-group-text"><i class="ti ti-scan"></i></span>
+                        <input type="text" class="form-control" id="transitmanager-scan-input" autocomplete="off" autofocus
+                               maxlength="255" aria-describedby="transitmanager-scan-message"
+                               aria-label="{{ __('Scan items', 'transitmanager') }}"
+                               placeholder="{{ __('Scan or type a serial, inventory or immobilization number, then Enter', 'transitmanager') }}">
                     </div>
-                {% endif %}
-            </div>
-
-            <div class="card mb-3">
-                <div class="card-header">
-                    <h3 class="card-title">
-                        <i class="ti ti-truck-delivery me-2"></i>{{ __('Shipping details', 'transitmanager') }}
-                    </h3>
-                </div>
-                <div class="card-body row">
-                    {# Root entity is id 0, so the placeholder is -1 (added in PHP) rather than display_emptychoice (0). #}
-                    {{ fields.dropdownArrayField('destination_entities_id', default_destination, destinations, __('Destination entity', 'transitmanager'), {
-                        'required': true,
-                        'helper': __('The items stay in your entity, locked, until someone with the Receive right in the destination confirms receipt.', 'transitmanager'),
-                    }) }}
-                    {{ fields.textField('carrier', '', __('Carrier', 'transitmanager'), {'maxlength': 255}) }}
-                    {{ fields.textField('tracking_number', '', __('Tracking number', 'transitmanager'), {'maxlength': 255}) }}
-                    {{ fields.dateField('expected_date', '', __('Expected arrival', 'transitmanager'), {'min': today}) }}
-                    {{ fields.textareaField('comment', '', __('Packing note', 'transitmanager'), {
-                        'helper': __('Shown to the receiving entity.', 'transitmanager'),
-                    }) }}
+                    <div id="transitmanager-scan-message" class="mt-2 small" role="status" aria-live="polite"></div>
+                    <div id="transitmanager-scan-choices" class="mt-2"></div>
+                    <div class="form-text">
+                        {{ __('Items of the entity you are working in and its sub-entities. Items from several entities are shipped as one shipment per entity.', 'transitmanager') }}
+                    </div>
                 </div>
             </div>
+        {% endif %}
 
-            {% if reship is not empty %}
-                <div class="alert alert-info" role="alert">
-                    <i class="ti ti-refresh me-2"></i>
-                    {{ __('Re-shipping missing items: they leave their old shipment (marked "Re-shipped") and go out again in this new one.', 'transitmanager') }}
-                </div>
-            {% endif %}
-
-            <div class="text-center mb-3">
-                <a href="{{ list_url }}" class="btn btn-outline-secondary me-2">{{ __('Cancel') }}</a>
-                <button type="submit" name="ship" value="1" class="btn btn-primary" {{ not ready ? 'disabled' : '' }}
-                        data-transitmanager-confirm="{{ __('Ship these items? They will be locked until the shipment is received or cancelled.', 'transitmanager') }}">
-                    <i class="ti ti-truck-delivery"></i>
-                    <span>{{ __('Ship', 'transitmanager') }}</span>
-                </button>
+        <div class="card mb-3">
+            <div class="card-header">
+                <h3 class="card-title">
+                    <i class="ti ti-packages me-2"></i>{{ __('Items to ship', 'transitmanager') }}
+                </h3>
             </div>
-        </form>
-    {% endif %}
+            <div class="card-body p-0">
+                <table class="table table-hover table-card mb-0">
+                    <thead>
+                        <tr>
+                            <th style="width: 3rem"></th>
+                            <th>{{ __('Type') }}</th>
+                            <th>{{ __('Name') }}</th>
+                            <th>{{ __('Serial number') }}</th>
+                            <th>{{ __('Inventory number') }}</th>
+                            <th>{{ __('Model') }}</th>
+                            <th>{{ __('Status') }}</th>
+                            <th>{{ __('Source entity', 'transitmanager') }}</th>
+                            <th style="width: 3rem"></th>
+                        </tr>
+                    </thead>
+                    <tbody id="transitmanager-ship-items">
+                        {% for line in items|merge(connected) %}
+                            {{ ship.item_row(line) }}
+                        {% endfor %}
+                        <tr id="transitmanager-ship-empty" {{ items is not empty ? 'hidden' : '' }}>
+                            <td colspan="9" class="text-muted">
+                                {{ __('No item yet. Scan items above, or select them in an asset list and use the bulk action "Ship to another entity".', 'transitmanager') }}
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+            <div class="card-footer text-muted">
+                {{ __('Connected items are included by default. Untick those that stay behind.', 'transitmanager') }}
+                <br>
+                <i class="ti ti-lock"></i>
+                {{ __('Locked items are always moved with their host by the configured transfer profile: to leave one behind, disconnect it first.', 'transitmanager') }}
+            </div>
+        </div>
+
+        <div class="card mb-3">
+            <div class="card-header">
+                <h3 class="card-title">
+                    <i class="ti ti-truck-delivery me-2"></i>{{ __('Shipping details', 'transitmanager') }}
+                </h3>
+            </div>
+            <div class="card-body row">
+                {# Plain select: the scan script replaces its options when the source entities change. #}
+                <div class="form-field row col-12 col-sm-6 mb-2">
+                    <label class="col-form-label col-xxl-5 text-xxl-end required" for="transitmanager-destination">
+                        {{ __('Destination entity', 'transitmanager') }}
+                    </label>
+                    <div class="col-xxl-7 field-container">
+                        {# Root entity is id 0, so the placeholder is -1. #}
+                        <select class="form-select" id="transitmanager-destination" name="destination_entities_id" required>
+                            <option value="-1">-----</option>
+                            {% for id, name in destinations %}
+                                <option value="{{ id }}" {{ id == default_destination ? 'selected' : '' }}>{{ name }}</option>
+                            {% endfor %}
+                        </select>
+                        <div class="form-text">
+                            {{ __('The items stay in their entity, locked, until someone with the Receive right in the destination confirms receipt.', 'transitmanager') }}
+                        </div>
+                    </div>
+                </div>
+                {{ fields.textField('carrier', '', __('Carrier', 'transitmanager'), {'maxlength': 255}) }}
+                {{ fields.textField('tracking_number', '', __('Tracking number', 'transitmanager'), {'maxlength': 255}) }}
+                {{ fields.dateField('expected_date', '', __('Expected arrival', 'transitmanager'), {'min': today}) }}
+                {{ fields.textareaField('comment', '', __('Packing note', 'transitmanager'), {
+                    'helper': __('Shown to the receiving entity.', 'transitmanager'),
+                }) }}
+            </div>
+        </div>
+
+        {% if reship is not empty %}
+            <div class="alert alert-info" role="alert">
+                <i class="ti ti-refresh me-2"></i>
+                {{ __('Re-shipping missing items: they leave their old shipment (marked "Re-shipped") and go out again in this new one.', 'transitmanager') }}
+            </div>
+        {% endif %}
+
+        <div class="text-center mb-3">
+            <a href="{{ list_url }}" class="btn btn-outline-secondary me-2">{{ __('Cancel') }}</a>
+            <button type="submit" name="ship" value="1" class="btn btn-primary" id="transitmanager-ship-submit"
+                    {{ not ready or items is empty ? 'disabled' : '' }}
+                    data-transitmanager-confirm="{{ __('Ship these items? They will be locked until the shipment is received or cancelled. Items from several entities give one shipment per entity.', 'transitmanager') }}">
+                <i class="ti ti-truck-delivery"></i>
+                <span>{{ __('Ship', 'transitmanager') }}</span>
+            </button>
+        </div>
+    </form>
 </div>

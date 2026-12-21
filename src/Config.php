@@ -49,6 +49,19 @@ class Config extends CommonDBTM
     public const OVERDUE_DAYS_MIN = 1;
     public const OVERDUE_DAYS_MAX = 365;
 
+    /** Scan lookup: built-in identifiers a scanned code is compared with (exact match). */
+    public const LOOKUP_SERIAL      = 'serial';
+    public const LOOKUP_OTHERSERIAL = 'otherserial';
+    public const LOOKUP_IMMO_NUMBER = 'immo_number';
+    public const LOOKUP_FIELDS      = [self::LOOKUP_SERIAL, self::LOOKUP_OTHERSERIAL, self::LOOKUP_IMMO_NUMBER];
+
+    /** Fields plugin container and field names: plain identifiers only (used to build a table name). */
+    public const IDENTIFIER_PATTERN = '/^[a-z0-9_]{1,64}$/';
+
+    /** Allowed destinations. */
+    public const DESTINATION_TOP_LEVEL = 'top_level';
+    public const DESTINATION_ANY       = 'any';
+
     /** Default values, also used by the installer to create the row. */
     public static function getDefaults(): array
     {
@@ -62,7 +75,69 @@ class Config extends CommonDBTM
             'overdue_days'              => 14,
             'allow_inventory_updates'   => 1,
             'require_item_update_right' => 0,
+            'lookup_fields'             => json_encode(self::LOOKUP_FIELDS),
+            'use_fields_lookup'         => 1,
+            'fields_container'          => 'legacyinventoryids',
+            'fields_field'              => 'legacyidfield',
+            'destination_mode'          => self::DESTINATION_TOP_LEVEL,
         ];
+    }
+
+    /**
+     * @return array<string, string> built-in lookup field => label
+     */
+    public static function getLookupFieldChoices(): array
+    {
+        return [
+            self::LOOKUP_SERIAL      => __('Serial number'),
+            self::LOOKUP_OTHERSERIAL => __('Inventory number'),
+            self::LOOKUP_IMMO_NUMBER => __('Immobilization number'),
+        ];
+    }
+
+    /**
+     * @return string[] enabled built-in lookup fields
+     */
+    public function getLookupFields(): array
+    {
+        $fields = json_decode((string) ($this->fields['lookup_fields'] ?? ''), true);
+        return is_array($fields) ? array_values(array_intersect($fields, self::LOOKUP_FIELDS)) : self::LOOKUP_FIELDS;
+    }
+
+    /**
+     * Fields plugin identifier used by the scan lookup, or null when off.
+     *
+     * @return array{container: string, field: string}|null
+     */
+    public function getFieldsLookup(): ?array
+    {
+        $container = (string) ($this->fields['fields_container'] ?? '');
+        $field     = (string) ($this->fields['fields_field'] ?? '');
+        if (
+            (int) ($this->fields['use_fields_lookup'] ?? 0) !== 1
+            || !preg_match(self::IDENTIFIER_PATTERN, $container)
+            || !preg_match(self::IDENTIFIER_PATTERN, $field)
+        ) {
+            return null;
+        }
+        return ['container' => $container, 'field' => $field];
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public static function getDestinationModeChoices(): array
+    {
+        return [
+            self::DESTINATION_TOP_LEVEL => __('Top-level entities only (direct children of the root entity)', 'transitmanager'),
+            self::DESTINATION_ANY       => __('Any entity', 'transitmanager'),
+        ];
+    }
+
+    public function getDestinationMode(): string
+    {
+        $mode = (string) ($this->fields['destination_mode'] ?? '');
+        return isset(self::getDestinationModeChoices()[$mode]) ? $mode : self::DESTINATION_TOP_LEVEL;
     }
 
     public static function getTypeName($nb = 0)
@@ -324,7 +399,36 @@ class Config extends CommonDBTM
             $clean['overdue_days'] = $days;
         }
 
-        foreach (['allow_inventory_updates', 'require_item_update_right'] as $flag) {
+        if (array_key_exists('lookup_fields', $input)) {
+            $requested = is_array($input['lookup_fields']) ? $input['lookup_fields'] : [];
+            $clean['lookup_fields'] = json_encode(array_values(array_intersect(self::LOOKUP_FIELDS, $requested)));
+        }
+
+        foreach (['fields_container', 'fields_field'] as $name) {
+            if (!array_key_exists($name, $input)) {
+                continue;
+            }
+            $value = strtolower(trim((string) $input[$name]));
+            if ($value !== '' && !preg_match(self::IDENTIFIER_PATTERN, $value)) {
+                Session::addMessageAfterRedirect(
+                    __s('Fields plugin container and field names may only contain lowercase letters, digits and underscores.', 'transitmanager'),
+                    false,
+                    ERROR
+                );
+                $valid = false;
+            }
+            $clean[$name] = $value;
+        }
+
+        if (array_key_exists('destination_mode', $input)) {
+            $mode = (string) $input['destination_mode'];
+            if (!isset(self::getDestinationModeChoices()[$mode])) {
+                $valid = false;
+            }
+            $clean['destination_mode'] = $mode;
+        }
+
+        foreach (['allow_inventory_updates', 'require_item_update_right', 'use_fields_lookup'] as $flag) {
             if (array_key_exists($flag, $input)) {
                 $clean[$flag] = (int) (bool) $input[$flag];
             }
@@ -361,6 +465,10 @@ class Config extends CommonDBTM
             'ready_for_shipping' => $this->isReadyForShipping(),
             'overdue_days_min'   => self::OVERDUE_DAYS_MIN,
             'overdue_days_max'   => self::OVERDUE_DAYS_MAX,
+            'lookup_choices'     => self::getLookupFieldChoices(),
+            'lookup_fields'      => $this->getLookupFields(),
+            'destination_modes'  => self::getDestinationModeChoices(),
+            'destination_mode'   => $this->getDestinationMode(),
             'form_url'           => self::getConfigFormUrl(),
         ]);
     }

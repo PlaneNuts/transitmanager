@@ -1,5 +1,36 @@
 # Changelog
 
+## 0.5.0 (unreleased)
+
+### Added
+- Scan to ship: the ship form (*Shipments* > *Ship to another entity*) opens with a scan field.
+  Each scanned code is looked up as you go; found items are added to the list, several matches
+  are offered as choices, and problems are shown under the field, which keeps the focus.
+- Configurable scan matching (configuration > *Scanning*): serial number, inventory number and
+  immobilization number (all on by default), plus an optional Fields plugin field (default
+  container `legacyinventoryids`, field `legacyidfield`, as in Item Loans; skipped for item types
+  without that container).
+- One Ship click can create several shipments: items from different entities (for example the
+  departments of one office) give one shipment per source entity, all with the same destination
+  and details. Either all are created or none.
+- Allowed destinations setting (configuration > *Destinations*): top-level entities only (direct
+  children of the root entity, the default) or any entity. With top-level only, the office the
+  items are in is never offered.
+
+### Changed
+- Ship scope: you can ship items of the entity you are working in **and all its sub-entities**
+  your profile covers, without selecting "+" (sub-entities) in the entity selector. The same
+  scope applies to the Transit tab, the bulk action, the outgoing side of the Shipments list and
+  sender-side actions (cancel, resolve).
+- The scan lookup only ever searches inside that scope, using the entity tree. Unlike the Item
+  Loans lookup it is based on, an entity whose name starts like another one's no longer matches
+  the other one, items outside your entities are never listed, and deleted items and templates
+  are ignored.
+- A connected item that the transfer profile moves with its host must be in the host's entity
+  (it has to travel in the same shipment).
+- Schema: `lookup_fields`, `use_fields_lookup`, `fields_container`, `fields_field`,
+  `destination_mode` in the configuration (added by the upgrade).
+
 ## 0.4.0 (unreleased)
 
 ### Added

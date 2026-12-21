@@ -55,6 +55,52 @@
         <div class="card mb-3">
             <div class="card-header">
                 <h3 class="card-title">
+                    <i class="ti ti-map-pin me-2"></i>{{ __('Destinations', 'transitmanager') }}
+                </h3>
+            </div>
+            <div class="card-body row">
+                {{ fields.dropdownArrayField('destination_mode', destination_mode, destination_modes, __('Items can be shipped to', 'transitmanager'), {
+                    'disabled': disabled,
+                    'helper': __('With top-level entities only, the office the items come from is never offered (its departments are the same place).', 'transitmanager'),
+                }) }}
+            </div>
+        </div>
+
+        <div class="card mb-3">
+            <div class="card-header">
+                <h3 class="card-title">
+                    <i class="ti ti-barcode me-2"></i>{{ __('Scanning', 'transitmanager') }}
+                </h3>
+            </div>
+            <div class="card-body row">
+                <div class="col-12 mb-3">
+                    <div class="form-label">{{ __('A scanned code matches', 'transitmanager') }}</div>
+                    {% for key, label in lookup_choices %}
+                        <div class="form-check form-check-inline">
+                            <input class="form-check-input" type="checkbox" name="lookup_fields[]" value="{{ key }}"
+                                   id="lookup_{{ key }}" {{ key in lookup_fields ? 'checked' : '' }} {{ disabled ? 'disabled' : '' }}>
+                            <label class="form-check-label" for="lookup_{{ key }}">{{ label }}</label>
+                        </div>
+                    {% endfor %}
+                    <div class="form-text">{{ __('Exact match, only on items of the entity you are working in and its sub-entities.', 'transitmanager') }}</div>
+                </div>
+                {{ fields.dropdownYesNo('use_fields_lookup', item.fields['use_fields_lookup'], __('Also match a Fields plugin field', 'transitmanager'), {
+                    'disabled': disabled,
+                    'helper': __('Skipped for item types that do not have this container.', 'transitmanager'),
+                }) }}
+                {{ fields.textField('fields_container', item.fields['fields_container'], __('Fields plugin container (table suffix)', 'transitmanager'), {
+                    'disabled': disabled,
+                    'helper': __('For example legacyinventoryids, from the table glpi_plugin_fields_computerlegacyinventoryids.', 'transitmanager'),
+                }) }}
+                {{ fields.textField('fields_field', item.fields['fields_field'], __('Fields plugin field', 'transitmanager'), {
+                    'disabled': disabled,
+                }) }}
+            </div>
+        </div>
+
+        <div class="card mb-3">
+            <div class="card-header">
+                <h3 class="card-title">
                     <i class="ti ti-flag me-2"></i>{{ __('Asset statuses', 'transitmanager') }}
                 </h3>
             </div>

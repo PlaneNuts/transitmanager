@@ -18,7 +18,8 @@ use Dropdown;
  * and the search engine only ever shows the active entities.
  *
  * Scope, matching Shipment::canViewItem():
- * - outgoing: source entity among the active entities, with a sender-side right;
+ * - outgoing: source entity in the ship scope (ShipScope) or the active entities, with a
+ *   sender-side right;
  * - incoming: destination among ReceiptManager::getIncomingEntities().
  * Every filter only narrows that scope. Filter values come from the request and are whitelisted.
  */
@@ -55,7 +56,10 @@ final class ShipmentList
     public function __construct()
     {
         $this->outgoing_entities = Shipment::canViewOutgoing()
-            ? array_map('intval', $_SESSION['glpiactiveentities'] ?? [])
+            ? array_values(array_unique(array_merge(
+                ShipScope::getEntities(),
+                array_map('intval', $_SESSION['glpiactiveentities'] ?? [])
+            )))
             : [];
         $this->incoming_entities = Shipment::canViewIncoming()
             ? ReceiptManager::getIncomingEntities()

@@ -160,17 +160,19 @@ class Shipment extends CommonDBTM
 
         $source      = (int) $this->fields['entities_id'];
         $destination = (int) $this->fields['destination_entities_id'];
+        // Sender side: the ship scope (active entity + covered sub-entities, SPEC §4.2).
+        $source_ok   = ShipScope::covers($source) || Session::haveAccessToEntity($source);
 
         if (
             Session::haveRightsOr(self::$rightname, [READ, self::SHIP])
-            && Session::haveAccessToEntity($source)
+            && $source_ok
         ) {
             return true;
         }
 
         if (
             Session::haveRightsOr(self::$rightname, [self::VIEW_ALL, self::CANCEL_ANY])
-            && (Session::haveAccessToEntity($source) || Session::haveAccessToEntity($destination))
+            && ($source_ok || Session::haveAccessToEntity($destination))
         ) {
             return true;
         }
@@ -273,11 +275,12 @@ class Shipment extends CommonDBTM
         if ((int) $this->fields['users_id_sender'] === (int) Session::getLoginUserID()) {
             return true;
         }
-        if (self::canShip() && Session::haveAccessToEntity($source)) {
+        $source_ok = ShipScope::covers($source) || Session::haveAccessToEntity($source);
+        if (self::canShip() && $source_ok) {
             return true;
         }
         return Session::haveRight(self::$rightname, self::CANCEL_ANY)
-            && (Session::haveAccessToEntity($source) || Session::haveAccessToEntity($destination));
+            && ($source_ok || Session::haveAccessToEntity($destination));
     }
 
     /* ------------------------------------------------------------------ */

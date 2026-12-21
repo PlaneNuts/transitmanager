@@ -8,8 +8,7 @@ transfer logic move them. Nobody's permissions change.
 The design specification (`SPEC.md`, referenced by section in comments) is kept outside this repository.
 
 - GLPI 11.0.x (tested target: 11.0.14), PHP 8.2+
-- Status: **P3 (ship, lock, cancel, receive, refuse, lost, re-ship)**. Notifications and the
-  overdue cron arrive in P4.
+- Status: **P3 + scan to ship (0.5.0)**. Notifications and the overdue cron arrive in P4.
 
 ## Install
 
@@ -56,9 +55,20 @@ recursive parent), not only on the active profile. This is deliberate; see SPEC.
   location and assignment never change.
 - **Require update right on the item to ship it**: off by default, as requested. Turning it on
   is recommended (SPEC.md §12.3).
+- **Destinations**: top-level entities only (default) or any entity.
+- **Scanning**: which identifiers a scanned code matches (serial, inventory, immobilization
+  number), and an optional Fields plugin container and field (default `legacyinventoryids` /
+  `legacyidfield`; the table looked up is `glpi_plugin_fields_<itemtype><container>`).
 
 ## Using it
 
+- **Scan to ship:** *Shipments* > *Ship to another entity*, scan each item (serial, inventory
+  or immobilization number, or the configured Fields plugin field), pick the destination, *Ship*.
+  You can scan items of the entity you are working in and all its sub-entities your profile
+  covers (no need for "+" in the entity selector). Items from several entities (for example the
+  departments of an office) become one shipment per entity, all to the same destination.
+- **Destinations:** by default only top-level entities (offices directly under the root), never
+  the office the items are already in. Configurable.
 - **Ship one asset:** open the asset, *Transit* tab, *Ship to another entity*.
 - **Ship several:** select them in an asset list, bulk action *Ship to another entity*.
   Peripherals connected to a shipped computer are offered pre-ticked.

@@ -37,6 +37,12 @@ if (isset($_POST['update'])) {
         'overdue_days'              => $_POST['overdue_days'] ?? 0,
         'allow_inventory_updates'   => $_POST['allow_inventory_updates'] ?? 0,
         'require_item_update_right' => $_POST['require_item_update_right'] ?? 0,
+        // Unticked checkboxes post nothing: an absent list means "none".
+        'lookup_fields'             => $_POST['lookup_fields'] ?? [],
+        'use_fields_lookup'         => $_POST['use_fields_lookup'] ?? 0,
+        'fields_container'          => $_POST['fields_container'] ?? '',
+        'fields_field'              => $_POST['fields_field'] ?? '',
+        'destination_mode'          => $_POST['destination_mode'] ?? '',
     ];
 
     // update() returns true even when validation rejected the input (SPEC.md F7).

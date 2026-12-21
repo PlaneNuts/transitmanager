@@ -186,6 +186,11 @@ final class Install
                 `overdue_days` int NOT NULL DEFAULT '14',
                 `allow_inventory_updates` tinyint NOT NULL DEFAULT '1',
                 `require_item_update_right` tinyint NOT NULL DEFAULT '0',
+                `lookup_fields` text,
+                `use_fields_lookup` tinyint NOT NULL DEFAULT '1',
+                `fields_container` varchar(64) NOT NULL DEFAULT 'legacyinventoryids',
+                `fields_field` varchar(64) NOT NULL DEFAULT 'legacyidfield',
+                `destination_mode` varchar(32) NOT NULL DEFAULT 'top_level',
                 `date_mod` timestamp NULL DEFAULT NULL,
                 PRIMARY KEY (`id`),
                 KEY `transfers_id` (`transfers_id`),
@@ -214,6 +219,16 @@ final class Install
         $migration->addField(self::TABLE_ITEMS, 'reshipped_to', 'fkey', ['after' => 'date_status']);
         $migration->addKey(self::TABLE_ITEMS, 'users_id_status');
         $migration->addKey(self::TABLE_ITEMS, 'reshipped_to');
+
+        // 0.5.0: scan lookup fields and allowed destinations.
+        $migration->addField(self::TABLE_CONFIGS, 'lookup_fields', 'text', [
+            'after'  => 'require_item_update_right',
+            'update' => \DBmysql::quoteValue(json_encode(Config::LOOKUP_FIELDS)),
+        ]);
+        $migration->addField(self::TABLE_CONFIGS, 'use_fields_lookup', 'bool', ['after' => 'lookup_fields', 'value' => 1]);
+        $migration->addField(self::TABLE_CONFIGS, 'fields_container', 'string', ['after' => 'use_fields_lookup', 'value' => 'legacyinventoryids']);
+        $migration->addField(self::TABLE_CONFIGS, 'fields_field', 'string', ['after' => 'fields_container', 'value' => 'legacyidfield']);
+        $migration->addField(self::TABLE_CONFIGS, 'destination_mode', 'string', ['after' => 'fields_field', 'value' => Config::DESTINATION_TOP_LEVEL]);
     }
 
     private static function createDefaultConfig(): void

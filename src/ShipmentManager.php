@@ -26,6 +26,9 @@ final class ShipmentManager
 {
     public const MAX_TEXT_LENGTH = 255;
 
+    /** glpi_entities.level of direct children of the root entity (the root is level 1). */
+    public const TOP_LEVEL = 2;
+
     /* ------------------------------------------------------------------ */
     /* Checks                                                              */
     /* ------------------------------------------------------------------ */
@@ -58,8 +61,10 @@ final class ShipmentManager
         if ((int) ($item->fields['is_template'] ?? 0) === 1) {
             return __('Templates cannot be shipped.', 'transitmanager');
         }
-        if (!Session::haveAccessToEntity($item->getEntityID()) || !$item->canViewItem()) {
-            return __('This item is not in your active entities.', 'transitmanager');
+        // Entity: the ship scope (active entity + the sub-entities the profile covers, SPEC
+        // §4.2), not GLPI's active entities, which depend on the "+" toggle. Type: READ right.
+        if (!ShipScope::covers($item->getEntityID()) || !$item::canView()) {
+            return __('This item is not in your entities.', 'transitmanager');
         }
         if ((int) $config->fields['require_item_update_right'] === 1 && !$item->canUpdateItem()) {
             return __('You need the right to update this item to ship it.', 'transitmanager');
@@ -148,6 +153,15 @@ final class ShipmentManager
             return __('The destination must be different from the source entity.', 'transitmanager');
         }
 
+        if (Config::getInstance()->getDestinationMode() === Config::DESTINATION_TOP_LEVEL) {
+            if ((int) $entity->fields['level'] !== self::TOP_LEVEL) {
+                return __('Items can only be shipped to a top-level entity.', 'transitmanager');
+            }
+            if (self::getTopLevelOf($source) === $destination) {
+                return __('The destination is the office the item is already in.', 'transitmanager');
+            }
+        }
+
         // A recursive item is already visible in its entity's children: nothing to ship.
         if (
             (int) ($item->fields['is_recursive'] ?? 0) === 1
@@ -163,22 +177,62 @@ final class ShipmentManager
     }
 
     /**
-     * Possible destinations, as entity id => complete name. Lists every entity (names only,
-     * SPEC §12.4) except the source.
-     *
-     * @return array<int, string>
+     * Top-level entity (direct child of the root entity, level 2) that contains $entities_id,
+     * or null for the root entity itself.
      */
-    public static function getDestinationChoices(int $source): array
+    public static function getTopLevelOf(int $entities_id): ?int
     {
         /** @var \DBmysql $DB */
         global $DB;
+
+        if ($entities_id <= 0) {
+            return null;
+        }
+        $candidates   = array_map('intval', array_values(getAncestorsOf('glpi_entities', $entities_id)));
+        $candidates[] = $entities_id;
+        $row = $DB->request([
+            'SELECT' => ['id'],
+            'FROM'   => Entity::getTable(),
+            'WHERE'  => ['id' => $candidates, 'level' => self::TOP_LEVEL],
+            'LIMIT'  => 1,
+        ])->current();
+        return $row ? (int) $row['id'] : null;
+    }
+
+    /**
+     * Possible destinations for items from the given source entities, as entity id => complete
+     * name (names only, SPEC §12.4). Never a source; with the "top level" setting, only direct
+     * children of the root entity, without the offices the items are in.
+     *
+     * @param int[] $sources
+     * @return array<int, string>
+     */
+    public static function getDestinationChoices(array $sources): array
+    {
+        /** @var \DBmysql $DB */
+        global $DB;
+
+        $exclude = array_map('intval', $sources);
+        $where   = [];
+        if (Config::getInstance()->getDestinationMode() === Config::DESTINATION_TOP_LEVEL) {
+            $where['level'] = self::TOP_LEVEL;
+            foreach ($sources as $source) {
+                $office = self::getTopLevelOf((int) $source);
+                if ($office !== null) {
+                    $exclude[] = $office;
+                }
+            }
+        }
+        if ($exclude !== []) {
+            $where['NOT'] = ['id' => array_values(array_unique($exclude))];
+        }
 
         $choices = [];
         foreach (
             $DB->request([
                 'SELECT' => ['id', 'completename'],
                 'FROM'   => Entity::getTable(),
-                'WHERE'  => ['NOT' => ['id' => $source]],
+                'WHERE'  => $where,
                 'ORDER'  => 'completename',
             ]) as $row
         ) {
@@ -196,11 +250,11 @@ final class ShipmentManager
      *
      * @param array<string, int[]> $requested itemtype => ids (untrusted)
      * @param array<string, array> $reship missing lines being re-shipped (loadReshipLines())
-     * @return array{items: array, connected: array, errors: string[], source: int|null, reship: int[], default_destination: int}
+     * @return array{items: array, connected: array, errors: string[], sources: int[], reship: int[], default_destination: int}
      */
     public static function prepareShipForm(array $requested, array $reship = []): array
     {
-        $result = ['items' => [], 'connected' => [], 'errors' => [], 'source' => null, 'reship' => [], 'default_destination' => -1];
+        $result = ['items' => [], 'connected' => [], 'errors' => [], 'sources' => [], 'reship' => [], 'default_destination' => -1];
         $seen   = [];
 
         $requested = array_merge_recursive(self::normalizeItems($requested), self::reshipItems($reship));
@@ -217,86 +271,105 @@ final class ShipmentManager
                     $result['errors'][] = sprintf('%s: %s', $item->getNameID(), $reason);
                     continue;
                 }
-                $result['source'] ??= $item->getEntityID();
-                if ($item->getEntityID() !== $result['source']) {
-                    $result['errors'][] = sprintf(
-                        __('%s is in another entity: items from different entities must be shipped separately.', 'transitmanager'),
-                        $item->getNameID()
-                    );
-                    continue;
-                }
                 $seen[$itemtype . ':' . $id] = true;
                 $result['items'][] = self::describeItem($item) + [
                     'reshipped_from' => $old_line !== null ? $old_line['shipment_name'] : '',
+                    'reship_line'    => $old_line !== null ? (int) $old_line['id'] : 0,
+                    'host'           => '',
+                    'host_key'       => '',
+                    'forced'         => false,
                 ];
-                if ($old_line !== null) {
-                    $result['reship'][] = (int) $old_line['id'];
-                }
             }
         }
 
-        // Re-shipping from one shipment: offer its destination again.
-        $old_shipments = array_unique(array_map(static fn($line) => (int) $line[Shipment_Item::$items_id], $reship));
-        if (count($old_shipments) === 1) {
-            $old = new Shipment();
-            if ($old->getFromDB(reset($old_shipments))) {
-                $result['default_destination'] = (int) $old->fields['destination_entities_id'];
-            }
-        }
-
-        // Connected peripherals of shipped hosts, offered pre-ticked (SPEC decision "connected items").
-        // Types the transfer profile moves with their host are mandatory ("forced"): the host
-        // can't be shipped without them (see checkConnectedItems()).
-        $moved_types = Config::getInstance()->getConnectedTypesMovedWithHost();
+        // Connected peripherals of shipped hosts, offered pre-ticked (SPEC decision "connected
+        // items"). Types the transfer profile moves with their host are mandatory ("forced").
         foreach ($result['items'] as $index => $host) {
-            $host_connected = [];
-            $blocked        = null;
-            foreach (self::getConnectedItems($host['itemtype'], $host['items_id']) as $peripheral) {
-                $key = $peripheral::class . ':' . $peripheral->getID();
-                if (isset($seen[$key])) {
-                    continue;
-                }
-                $forced = in_array($peripheral::class, $moved_types, true);
-                $reason = self::checkItemShippable($peripheral);
-                if ($reason === null && $peripheral->getEntityID() !== $result['source']) {
-                    $reason = __('it is in another entity.', 'transitmanager');
-                }
-                if ($reason !== null) {
-                    if ($forced) {
-                        $blocked = sprintf(
-                            __('%1$s cannot be shipped: the transfer profile moves its connected item %2$s with it, which cannot be shipped (%3$s)', 'transitmanager'),
-                            $host['name'],
-                            $peripheral->getNameID(),
-                            $reason
-                        );
-                        break;
-                    }
-                    continue;
-                }
-                $host_connected[$key] = self::describeItem($peripheral) + [
-                    'host'   => $host['name'],
-                    'forced' => $forced,
-                ];
-            }
-
-            if ($blocked !== null) {
-                $result['errors'][] = $blocked;
+            $connected = self::getConnectedForForm($host['itemtype'], $host['items_id'], $host['entities_id'], $host['name'], $seen);
+            if ($connected['error'] !== null) {
+                $result['errors'][] = $connected['error'];
                 unset($result['items'][$index]);
                 continue;
             }
-            foreach ($host_connected as $key => $connected) {
-                $seen[$key] = true;
-                $result['connected'][] = $connected;
+            foreach ($connected['rows'] as $row) {
+                $seen[$row['itemtype'] . ':' . $row['items_id']] = true;
+                $result['connected'][] = $row;
             }
         }
         $result['items'] = array_values($result['items']);
         if ($result['items'] === []) {
             $result['connected'] = [];
-            $result['source']    = null;
-            $result['reship']    = [];
+            return $result;
+        }
+
+        foreach ($result['items'] as $row) {
+            if ($row['reship_line'] > 0) {
+                $result['reship'][] = $row['reship_line'];
+            }
+        }
+        $result['sources'] = array_values(array_unique(array_merge(
+            array_column($result['items'], 'entities_id'),
+            array_column($result['connected'], 'entities_id')
+        )));
+
+        // Re-shipping from one shipment: offer its destination again, if still allowed.
+        $old_shipments = array_unique(array_map(static fn($line) => (int) $line[Shipment_Item::$items_id], $reship));
+        if (count($old_shipments) === 1) {
+            $old = new Shipment();
+            if (
+                $old->getFromDB(reset($old_shipments))
+                && isset(self::getDestinationChoices($result['sources'])[(int) $old->fields['destination_entities_id']])
+            ) {
+                $result['default_destination'] = (int) $old->fields['destination_entities_id'];
+            }
         }
 
         return $result;
+    }
+
+    /**
+     * Connected peripherals of a host, as form rows. A peripheral the transfer profile moves with
+     * its host (keep_dc_*) is "forced": it must be shippable and in the host's entity (it goes in
+     * the same shipment, because receiving the host moves it too), otherwise the host can't be
+     * shipped and `error` says why.
+     *
+     * @param array<string, true> $seen "itemtype:id" already in the form (skipped)
+     * @return array{rows: array<int, array>, error: string|null}
+     */
+    public static function getConnectedForForm(string $itemtype, int $items_id, int $host_entity, string $host_name, array $seen): array
+    {
+        $moved_types = Config::getInstance()->getConnectedTypesMovedWithHost();
+        $rows        = [];
+        foreach (self::getConnectedItems($itemtype, $items_id) as $peripheral) {
+            $key = $peripheral::class . ':' . $peripheral->getID();
+            if (isset($seen[$key])) {
+                continue;
+            }
+            $forced = in_array($peripheral::class, $moved_types, true);
+            $reason = self::checkItemShippable($peripheral);
+            if ($reason === null && $forced && $peripheral->getEntityID() !== $host_entity) {
+                $reason = __('it is in another entity than its host.', 'transitmanager');
+            }
+            if ($reason !== null) {
+                if ($forced) {
+                    return ['rows' => [], 'error' => sprintf(
+                        __('%1$s cannot be shipped: the transfer profile moves its connected item %2$s with it, which cannot be shipped (%3$s)', 'transitmanager'),
+                        $host_name,
+                        $peripheral->getNameID(),
+                        $reason
+                    )];
+                }
+                continue;
+            }
+            $rows[] = self::describeItem($peripheral) + [
+                'reshipped_from' => '',
+                'reship_line'    => 0,
+                'host'           => $host_name,
+                'host_key'       => $itemtype . ':' . $items_id,
+                'forced'         => $forced,
+            ];
+        }
+        return ['rows' => $rows, 'error' => null];
     }
 
     /**
@@ -361,6 +434,7 @@ final class ShipmentManager
             'status'        => !empty($item->fields['states_id'])
                 ? Dropdown::getDropdownName('glpi_states', (int) $item->fields['states_id'])
                 : '',
+            'entities_id'   => $item->getEntityID(),
             'source_entity' => Dropdown::getDropdownName('glpi_entities', $item->getEntityID()),
         ];
     }
@@ -370,22 +444,25 @@ final class ShipmentManager
     /* ------------------------------------------------------------------ */
 
     /**
-     * Create a shipment. Every input is untrusted and rechecked.
+     * Create shipments: one per source entity of the selected items (a scan can mix the
+     * departments of an office), all with the same destination and details, in one transaction:
+     * either every shipment is created or none is. Every input is untrusted and rechecked.
      *
      * @param array<string, int[]> $requested itemtype => ids
      * @param array{carrier?: string, tracking_number?: string, expected_date?: string, comment?: string} $details
-     * @param mixed $reship_line_ids missing lines whose items go out again in this shipment (untrusted)
+     * @param mixed $reship_line_ids missing lines whose items go out again (untrusted)
      *
-     * @throws ShipmentException with every reason the shipment was refused
+     * @return Shipment[] the new shipments, ordered by source entity name
+     *
+     * @throws ShipmentException with every reason nothing was shipped
      */
-    public static function ship(array $requested, int $destination, array $details, mixed $reship_line_ids = []): Shipment
+    public static function ship(array $requested, int $destination, array $details, mixed $reship_line_ids = []): array
     {
         /** @var \DBmysql $DB */
         global $DB;
 
         $errors = [];
         $items  = [];
-        $source = null;
 
         if (!Shipment::canShip()) {
             throw new ShipmentException([__('You do not have the right to ship items.', 'transitmanager')]);
@@ -408,14 +485,6 @@ final class ShipmentManager
                     $errors[] = sprintf('%s: %s', $item->getNameID(), $reason);
                     continue;
                 }
-                $source ??= $item->getEntityID();
-                if ($item->getEntityID() !== $source) {
-                    $errors[] = sprintf(
-                        __('%s is in another entity: items from different entities must be shipped separately.', 'transitmanager'),
-                        $item->getNameID()
-                    );
-                    continue;
-                }
                 $items[] = $item;
             }
         }
@@ -424,7 +493,7 @@ final class ShipmentManager
             $errors[] = __('Select at least one item to ship.', 'transitmanager');
         }
 
-        // A re-shipped line is only released if its item really goes into this shipment.
+        // A re-shipped line is only released if its item really goes into a new shipment.
         $shipping = [];
         foreach ($items as $item) {
             $shipping[$item::class . ':' . $item->getID()] = true;
@@ -450,6 +519,13 @@ final class ShipmentManager
 
         $config      = Config::getInstance();
         $transit_sid = (int) $config->fields['states_id_in_transit'];
+        $dest_name   = Dropdown::getDropdownName('glpi_entities', $destination);
+
+        // One shipment per source entity.
+        $groups = [];
+        foreach ($items as $item) {
+            $groups[$item->getEntityID()][] = $item;
+        }
 
         // Which shipped hosts are peripherals connected to (for is_connected_to).
         $hosts = [];
@@ -461,24 +537,36 @@ final class ShipmentManager
 
         $DB->beginTransaction();
         try {
-            $shipment = new Shipment();
-            $shipments_id = $shipment->add([
-                'entities_id'             => $source,
-                'is_recursive'            => 0,
-                'destination_entities_id' => $destination,
-                'status'                  => Shipment::STATUS_IN_TRANSIT,
-                'users_id_sender'         => Session::getLoginUserID(),
-                'date_shipped'            => $_SESSION['glpi_currenttime'],
-            ] + $clean_details);
-            if (!$shipments_id) {
-                throw new \RuntimeException('Shipment could not be created.');
+            /** @var array<int, Shipment> $shipments source entity => shipment */
+            $shipments   = [];
+            /** @var array<string, Shipment> $shipment_of "itemtype:id" => shipment */
+            $shipment_of = [];
+            foreach ($groups as $source => $group_items) {
+                $shipment = new Shipment();
+                $shipments_id = $shipment->add([
+                    'entities_id'             => $source,
+                    'is_recursive'            => 0,
+                    'destination_entities_id' => $destination,
+                    'status'                  => Shipment::STATUS_IN_TRANSIT,
+                    'users_id_sender'         => Session::getLoginUserID(),
+                    'date_shipped'            => $_SESSION['glpi_currenttime'],
+                ] + $clean_details);
+                if (!$shipments_id) {
+                    throw new \RuntimeException('Shipment could not be created.');
+                }
+                $shipments[$source] = $shipment;
+                foreach ($group_items as $item) {
+                    $shipment_of[$item::class . ':' . $item->getID()] = $shipment;
+                }
             }
 
             // Re-ship: the old missing lines become "reshipped" and hand their lock over. The old
             // shipments are claimed first, like any other line action (SPEC §5.2).
-            $claimed = [];
-            foreach ($reship as $old_line) {
+            $claimed      = [];  // old shipment id => [new shipment name => [item names]]
+            $reshipped_in = [];  // new shipment id => [old shipment names]
+            foreach ($reship as $key => $old_line) {
                 $old_sid = (int) $old_line[Shipment_Item::$items_id];
+                $new     = $shipment_of[$key];
                 if (!isset($claimed[$old_sid])) {
                     if (!Workflow::claim($old_sid, Workflow::ACTIONABLE_SHIPMENT_STATUSES[Workflow::ACTION_RESHIP])) {
                         throw new ShipmentException([sprintf(__('Shipment %s is being processed by someone else. Try again in a moment.', 'transitmanager'), $old_line['shipment_name'])]);
@@ -489,7 +577,7 @@ final class ShipmentManager
                     'line_status'     => Shipment_Item::STATUS_RESHIPPED,
                     'users_id_status' => (int) Session::getLoginUserID(),
                     'date_status'     => $_SESSION['glpi_currenttime'],
-                    'reshipped_to'    => $shipments_id,
+                    'reshipped_to'    => $new->getID(),
                     'error_message'   => null,
                     'date_mod'        => $_SESSION['glpi_currenttime'],
                 ], ['id' => (int) $old_line['id'], 'line_status' => Workflow::fromStatuses(Workflow::ACTION_RESHIP)]);
@@ -497,14 +585,16 @@ final class ShipmentManager
                     throw new ShipmentException([__('One of the items to re-ship changed in the meantime. Reload the page and try again.', 'transitmanager')]);
                 }
                 TransitLock::unlock((string) $old_line['itemtype'], (int) $old_line['items_id'], (int) $old_line['id']);
-                $claimed[$old_sid][] = (string) (json_decode((string) $old_line['snapshot'], true)['name'] ?? ('#' . $old_line['items_id']));
+                $claimed[$old_sid][(string) $new->fields['name']][] = (string) (json_decode((string) $old_line['snapshot'], true)['name'] ?? ('#' . $old_line['items_id']));
+                $reshipped_in[$new->getID()][$old_line['shipment_name']] = true;
             }
 
             $line_ids = [];
             foreach ($items as $item) {
+                $key = $item::class . ':' . $item->getID();
                 // A re-shipped item keeps the status it had before the FIRST shipment, so a
                 // later cancel or return restores that one, not the in-transit status.
-                $old_line = $reship[$item::class . ':' . $item->getID()] ?? null;
+                $old_line = $reship[$key] ?? null;
                 $previous = (int) ($item->fields['states_id'] ?? 0);
                 $applied  = 0;
                 if (
@@ -518,7 +608,7 @@ final class ShipmentManager
 
                 $line = new Shipment_Item();
                 $line_id = $line->add([
-                    Shipment_Item::$items_id => $shipments_id,
+                    Shipment_Item::$items_id => $shipment_of[$key]->getID(),
                     'itemtype'               => $item::class,
                     'items_id'               => (int) $item->getID(),
                     'line_status'            => Shipment_Item::STATUS_IN_TRANSIT,
@@ -530,7 +620,7 @@ final class ShipmentManager
                 if (!$line_id) {
                     throw new \RuntimeException(sprintf('Shipment line for %s could not be created.', $item->getNameID()));
                 }
-                $line_ids[$item::class . ':' . $item->getID()] = $line_id;
+                $line_ids[$key] = $line_id;
 
                 // Throws on duplicate (UNIQUE key): concurrent shipment of the same item.
                 TransitLock::lock($item::class, (int) $item->getID(), $line_id);
@@ -552,24 +642,37 @@ final class ShipmentManager
             foreach ($items as $item) {
                 self::assetHistory($item, sprintf(
                     __('Shipped to %1$s (shipment %2$s)', 'transitmanager'),
-                    Dropdown::getDropdownName('glpi_entities', $destination),
-                    $shipment->fields['name']
+                    $dest_name,
+                    $shipment_of[$item::class . ':' . $item->getID()]->fields['name']
                 ));
             }
 
-            foreach ($claimed as $old_sid => $names) {
-                Log::history($old_sid, Shipment::class, [0, '', sprintf(
-                    __('Re-shipped in %1$s: %2$s', 'transitmanager'),
-                    $shipment->fields['name'],
-                    implode(', ', $names)
-                )], '', Log::HISTORY_LOG_SIMPLE_MESSAGE);
+            foreach ($claimed as $old_sid => $by_new) {
+                foreach ($by_new as $new_name => $names) {
+                    Log::history($old_sid, Shipment::class, [0, '', sprintf(
+                        __('Re-shipped in %1$s: %2$s', 'transitmanager'),
+                        $new_name,
+                        implode(', ', $names)
+                    )], '', Log::HISTORY_LOG_SIMPLE_MESSAGE);
+                }
                 Workflow::finish($old_sid);
             }
-            if ($reship !== []) {
-                Log::history($shipments_id, Shipment::class, [0, '', sprintf(
+            foreach ($reshipped_in as $new_id => $old_names) {
+                Log::history($new_id, Shipment::class, [0, '', sprintf(
                     __('Re-shipment of missing items from %s', 'transitmanager'),
-                    implode(', ', array_unique(array_column($reship, 'shipment_name')))
+                    implode(', ', array_keys($old_names))
                 )], '', Log::HISTORY_LOG_SIMPLE_MESSAGE);
+            }
+
+            // Shipments created together: each one names the others.
+            if (count($shipments) > 1) {
+                $all = array_map(static fn(Shipment $s) => (string) $s->fields['name'], $shipments);
+                foreach ($shipments as $shipment) {
+                    Log::history($shipment->getID(), Shipment::class, [0, '', sprintf(
+                        __('Shipped together with %s (one shipment per source entity)', 'transitmanager'),
+                        implode(', ', array_diff($all, [(string) $shipment->fields['name']]))
+                    )], '', Log::HISTORY_LOG_SIMPLE_MESSAGE);
+                }
             }
 
             $DB->commit();
@@ -588,9 +691,13 @@ final class ShipmentManager
             throw new ShipmentException([__('The shipment could not be created. Nothing was changed.', 'transitmanager')]);
         }
 
-        // P4: raise the "shipped" notification here, after commit.
+        // P4: raise the "shipped" notification for each shipment here, after commit.
 
-        return $shipment;
+        uasort($shipments, static fn(Shipment $a, Shipment $b) => strnatcasecmp(
+            Dropdown::getDropdownName('glpi_entities', (int) $a->fields['entities_id']),
+            Dropdown::getDropdownName('glpi_entities', (int) $b->fields['entities_id'])
+        ));
+        return array_values($shipments);
     }
 
     /* ------------------------------------------------------------------ */
@@ -748,12 +855,20 @@ final class ShipmentManager
         $errors = [];
         foreach ($items as $item) {
             foreach (self::getConnectedItems($item::class, (int) $item->getID()) as $peripheral) {
-                if (
-                    in_array($peripheral::class, $moved_types, true)
-                    && !isset($selected[$peripheral::class . ':' . $peripheral->getID()])
-                ) {
+                if (!in_array($peripheral::class, $moved_types, true)) {
+                    continue;
+                }
+                if (!isset($selected[$peripheral::class . ':' . $peripheral->getID()])) {
                     $errors[] = sprintf(
                         __('%1$s is connected to %2$s, and the transfer profile moves connected items with their host: ship them together, or disconnect %1$s first.', 'transitmanager'),
+                        $peripheral->getNameID(),
+                        $item->getNameID()
+                    );
+                } elseif ($peripheral->getEntityID() !== $item->getEntityID()) {
+                    // Different source entity = different shipment, but receiving the host moves
+                    // the peripheral too: they must travel in the same shipment.
+                    $errors[] = sprintf(
+                        __('%1$s is connected to %2$s but is in another entity, and the transfer profile moves connected items with their host. Move it to the same entity, or disconnect it first.', 'transitmanager'),
                         $peripheral->getNameID(),
                         $item->getNameID()
                     );

@@ -31,6 +31,7 @@ use GlpiPlugin\Transitmanager\ReceiptManager;
 use GlpiPlugin\Transitmanager\RightResolver;
 use GlpiPlugin\Transitmanager\Shipment;
 use GlpiPlugin\Transitmanager\ShipmentException;
+use GlpiPlugin\Transitmanager\ShipmentList;
 use GlpiPlugin\Transitmanager\ShipmentManager;
 
 if (!Plugin::isPluginActive('transitmanager')) {
@@ -58,7 +59,7 @@ if (isset($_POST['ship'])) {
         static fn(int $id) => $id > 0
     ));
     try {
-        $shipment = ShipmentManager::ship(
+        $shipments = ShipmentManager::ship(
             $items,
             (int) ($_POST['destination_entities_id'] ?? -1),
             [
@@ -69,11 +70,33 @@ if (isset($_POST['ship'])) {
             ],
             $reship
         );
-        Session::addMessageAfterRedirect(htmlescape(sprintf(
-            __('Shipment %s created. The items are now in transit.', 'transitmanager'),
-            $shipment->fields['name']
-        )));
-        Html::redirect(Shipment::getFormURLWithID($shipment->getID()));
+        if (count($shipments) === 1) {
+            $shipment = reset($shipments);
+            Session::addMessageAfterRedirect(htmlescape(sprintf(
+                __('Shipment %s created. The items are now in transit.', 'transitmanager'),
+                $shipment->fields['name']
+            )));
+            Html::redirect(Shipment::getFormURLWithID($shipment->getID()));
+        } else {
+            // One shipment per source entity (SPEC §6.1).
+            $names = array_map(
+                static fn(Shipment $s) => sprintf(
+                    '%s (%s)',
+                    $s->fields['name'],
+                    Dropdown::getDropdownName('glpi_entities', (int) $s->fields['entities_id'])
+                ),
+                $shipments
+            );
+            Session::addMessageAfterRedirect(htmlescape(sprintf(
+                __('%1$d shipments created, one per source entity: %2$s. The items are now in transit.', 'transitmanager'),
+                count($shipments),
+                implode(', ', $names)
+            )));
+            Html::redirect(ShipmentList::getUrl([
+                'direction' => ShipmentList::DIRECTION_OUTGOING,
+                'status'    => ShipmentList::STATUS_OPEN,
+            ]));
+        }
     } catch (ShipmentException $e) {
         $add_errors($e->getReasons());
         Html::redirect(Shipment::getShipFormUrl($items, false, $reship));
@@ -192,6 +215,9 @@ if (isset($_GET['ship'])) {
     $reship_errors = [];
     $reship        = ShipmentManager::loadReshipLines($_GET['reship'] ?? [], $reship_errors);
 
+    /** @var array $CFG_GLPI */
+    global $CFG_GLPI;
+
     $form = ShipmentManager::prepareShipForm(ShipmentManager::normalizeItems($requested), $reship);
     $form['errors'] = array_merge($reship_errors, $form['errors']);
 
@@ -201,9 +227,9 @@ if (isset($_GET['ship'])) {
         'items'        => $form['items'],
         'connected'    => $form['connected'],
         'errors'       => $form['errors'],
-        'source'       => $form['source'] !== null ? Dropdown::getDropdownName('glpi_entities', $form['source']) : '',
-        // -1 placeholder: the root entity is id 0, so 0 cannot mean "nothing chosen".
-        'destinations' => $form['source'] !== null ? [-1 => '-----'] + ShipmentManager::getDestinationChoices($form['source']) : [],
+        'lookup_url'   => $CFG_GLPI['root_doc'] . '/plugins/transitmanager/ajax/lookup.php',
+        // Placeholder -1 is added in the template: the root entity is id 0.
+        'destinations' => ShipmentManager::getDestinationChoices($form['sources']),
         'default_destination' => $form['default_destination'],
         'reship'       => $form['reship'],
         'form_url'     => Shipment::getFormURL(),
