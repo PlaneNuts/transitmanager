@@ -22,6 +22,6 @@ if (!Shipment::canViewOutgoing()) {
     throw new AccessDeniedHttpException();
 }
 
-Html::header(Shipment::getTypeName(Session::getPluralNumber()), '', 'plugins', Menu::class, 'outgoing');
+Html::header(Shipment::getTypeName(Session::getPluralNumber()), '', 'plugins', Menu::ENTRY_OUTGOING);
 Search::show(Shipment::class);
 Html::footer();

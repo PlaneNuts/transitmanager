@@ -18,9 +18,9 @@
 - Without a configured "received" status, received items get back the status they had before
   shipping (instead of keeping the in-transit status).
 - The Outgoing list now requires a sender-side right (Read, Ship, Cancel any or View all).
-- Navigation: header buttons on every plugin page (Outgoing shipments, Incoming shipments,
-  Ship items, Setup), like the itemloans plugin. GLPI's sidebar only shows one *Transit* entry
-  per plugin, so Incoming shipments was not reachable from the menu.
+- Navigation: Plugins now shows separate sidebar entries *Outgoing shipments*, *Incoming
+  shipments* and *Transit configuration* (each only with the matching right). Before, GLPI showed
+  a single *Transit* entry and Incoming shipments was not reachable from the menu.
 
 ## 0.2.0 (unreleased)
 

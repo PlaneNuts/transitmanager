@@ -40,34 +40,15 @@ class Menu extends CommonGLPI
     }
 
     /**
-     * Buttons in the page header (same pattern as the itemloans plugin): GLPI's sidebar shows
-     * one entry per menu class, so the plugin's pages are reached from these buttons. Keys
-     * other than GLPI's reserved ones (add, search, config...) are rendered as raw HTML by
-     * templates/layout/parts/context_links.html.twig, hence the escaping here.
-     *
-     * @return array<string, string>
+     * Sidebar entries under Plugins (SPEC §8.10). GLPI's sidebar shows one item per entry of
+     * the menu content, and a menu class normally contributes a single entry; with
+     * `is_multi_entries` each key below becomes its own sidebar item (Html::generateMenuSession()).
+     * Pages pass the same key to Html::header() as their `$item`, which drives the active state
+     * and the breadcrumb.
      */
-    private static function getHeaderLinks(): array
-    {
-        $button = static fn(string $icon, string $label): string
-            => "<i class='" . htmlescape($icon) . " me-1'></i>" . htmlescape($label);
-
-        $links = [];
-        if (Shipment::canViewOutgoing()) {
-            $links[$button(Shipment::getIcon(), __('Outgoing shipments', 'transitmanager'))] = Shipment::getSearchURL(false);
-        }
-        if (Shipment::canViewIncoming()) {
-            $links[$button('ti ti-package-import', __('Incoming shipments', 'transitmanager'))] = self::getIncomingUrl(false);
-        }
-        if (Shipment::canShip()) {
-            $links[$button('ti ti-plus', __('Ship items', 'transitmanager'))] = Shipment::getFormURL(false) . '?ship=1';
-        }
-        if (Session::haveRight(Config::$rightname, READ)) {
-            // Reserved key: GLPI renders it as its own "Setup" button.
-            $links['config'] = Config::getConfigFormUrl(false);
-        }
-        return $links;
-    }
+    public const ENTRY_OUTGOING = 'transitmanager_outgoing';
+    public const ENTRY_INCOMING = 'transitmanager_incoming';
+    public const ENTRY_CONFIG   = 'transitmanager_config';
 
     public static function getMenuContent()
     {
@@ -75,46 +56,40 @@ class Menu extends CommonGLPI
             return false;
         }
 
-        $links   = self::getHeaderLinks();
-        $options = [];
+        $entries = [];
 
-        // Options only give each page its breadcrumb; every page shows the same buttons.
         if (Shipment::canViewOutgoing()) {
-            $options['outgoing'] = [
+            $entries[self::ENTRY_OUTGOING] = [
                 'title' => __('Outgoing shipments', 'transitmanager'),
                 'page'  => Shipment::getSearchURL(false),
                 'icon'  => Shipment::getIcon(),
-                'links' => $links,
+                'links' => ['search' => Shipment::getSearchURL(false)],
             ];
+            if (Shipment::canShip()) {
+                $entries[self::ENTRY_OUTGOING]['links']['add'] = Shipment::getFormURL(false) . '?ship=1';
+            }
         }
+
         if (Shipment::canViewIncoming()) {
-            $options['incoming'] = [
+            $entries[self::ENTRY_INCOMING] = [
                 'title' => __('Incoming shipments', 'transitmanager'),
                 'page'  => self::getIncomingUrl(false),
                 'icon'  => 'ti ti-package-import',
-                'links' => $links,
             ];
         }
+
         if (Session::haveRight(Config::$rightname, READ)) {
-            $options['config'] = [
-                'title' => __('Configuration'),
+            $entries[self::ENTRY_CONFIG] = [
+                'title' => __('Transit configuration', 'transitmanager'),
                 'page'  => Config::getConfigFormUrl(false),
                 'icon'  => Config::getIcon(),
-                'links' => $links,
             ];
         }
 
-        if ($options === []) {
+        if ($entries === []) {
             return false;
         }
-        $first = reset($options);
 
-        return [
-            'title'   => self::getMenuName(),
-            'page'    => $first['page'],
-            'icon'    => self::getIcon(),
-            'links'   => $links,
-            'options' => $options,
-        ];
+        return $entries + ['is_multi_entries' => true];
     }
 }

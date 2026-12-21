@@ -42,7 +42,7 @@ Uninstalling removes the plugin's tables, rights and history rows.
 **Receive** is evaluated on *every* profile the user holds for the destination entity (or a
 recursive parent), not only on the active profile. This is deliberate; see SPEC.md §12.2.
 
-## Configuration (Setup > Plugins > Transit manager, or Plugins > Transit)
+## Configuration (Setup > Plugins > Transit manager, or Plugins > Transit configuration)
 
 - **Item types that can be shipped**: core hardware and active custom asset definitions.
 - **Transfer profile**: the Administration > Transfer profile applied on receipt. It decides
@@ -61,8 +61,8 @@ recursive parent), not only on the active profile. This is deliberate; see SPEC.
 - **Ship one asset:** open the asset, *Transit* tab, *Ship to another entity*.
 - **Ship several:** select them in an asset list, bulk action *Ship to another entity*.
   Peripherals connected to a shipped computer are offered pre-ticked.
-- **Navigation:** Plugins > Transit, then the buttons at the top of the page: *Outgoing
-  shipments*, *Incoming shipments*, *Ship items* and *Setup* (each shown only with the matching right).
+- **Navigation:** under Plugins, *Outgoing shipments*, *Incoming shipments* and *Transit
+  configuration* (each shown only with the matching right). *Add* on Outgoing opens the ship form.
 - **Follow shipments:** *Outgoing shipments*.
 - **Cancel:** open the shipment. The sender, anyone with *Ship* in the source entity, or a
   *Cancel any* supervisor can cancel. Items get their previous status back.

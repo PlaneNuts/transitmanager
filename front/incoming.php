@@ -97,7 +97,7 @@ foreach ($shipments as $shipment) {
 
 $page_url = static fn(int $page_start) => Menu::getIncomingUrl() . '?' . http_build_query(['filter' => $filter, 'start' => $page_start]);
 
-Html::header(__('Incoming shipments', 'transitmanager'), '', 'plugins', Menu::class, 'incoming');
+Html::header(__('Incoming shipments', 'transitmanager'), '', 'plugins', Menu::ENTRY_INCOMING);
 TemplateRenderer::getInstance()->display('@transitmanager/incoming.html.twig', [
     'rows'       => $rows,
     'filter'     => $filter,

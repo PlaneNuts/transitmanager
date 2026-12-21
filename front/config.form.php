@@ -47,6 +47,6 @@ if (isset($_POST['update'])) {
     return;
 }
 
-Html::header(Config::getTypeName(), '', 'plugins', Menu::class, 'config');
+Html::header(Config::getTypeName(), '', 'plugins', Menu::ENTRY_CONFIG);
 $config->showConfigForm();
 Html::footer();
