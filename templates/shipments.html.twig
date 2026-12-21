@@ -1,0 +1,177 @@
+{#
+ # transitmanager plugin for GLPI: shipments list, incoming and outgoing (SPEC.md §8.4–8.5)
+ # GET form only (no state change, no CSRF token in URLs). Every value is whitelisted in
+ # ShipmentList::readFilters().
+ #}
+{% set status_class = {
+    'in_transit': 'bg-blue-lt',
+    'receiving': 'bg-blue-lt',
+    'received': 'bg-green-lt',
+    'partially_received': 'bg-yellow-lt',
+    'refused': 'bg-red-lt',
+    'cancelled': 'bg-secondary-lt',
+    'closed': 'bg-secondary-lt',
+} %}
+
+{% macro sort_header(label, column, filters, sort_urls) %}
+    <a href="{{ sort_urls[column] }}" class="text-reset text-nowrap">
+        {{ label }}
+        {% if filters.sort == column %}
+            <i class="ti {{ filters.order == 'ASC' ? 'ti-sort-ascending' : 'ti-sort-descending' }}"></i>
+        {% endif %}
+    </a>
+{% endmacro %}
+{% import _self as list %}
+
+<div class="container-fluid">
+    <div class="card mb-3">
+        <div class="card-header">
+            <h3 class="card-title"><i class="ti ti-truck-delivery me-2"></i>{{ title }}</h3>
+            {% if ship_url is not empty %}
+                <div class="card-actions">
+                    <a href="{{ ship_url }}" class="btn btn-sm btn-primary">
+                        <i class="ti ti-plus"></i>
+                        <span>{{ __('Ship to another entity', 'transitmanager') }}</span>
+                    </a>
+                </div>
+            {% endif %}
+        </div>
+        <div class="card-body">
+            <form method="get" action="{{ action_url }}" class="row g-2 align-items-end">
+                {% if directions|length > 1 %}
+                    <div class="col-sm-6 col-lg-2">
+                        <label class="form-label" for="filter_direction">{{ __('Direction', 'transitmanager') }}</label>
+                        <select class="form-select" id="filter_direction" name="direction">
+                            {% for key, label in directions %}
+                                <option value="{{ key }}" {{ filters.direction == key ? 'selected' : '' }}>{{ label }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                {% else %}
+                    <input type="hidden" name="direction" value="{{ filters.direction }}">
+                {% endif %}
+                <div class="col-sm-6 col-lg-2">
+                    <label class="form-label" for="filter_status">{{ __('Status') }}</label>
+                    <select class="form-select" id="filter_status" name="status">
+                        {% for key, label in statuses %}
+                            <option value="{{ key }}" {{ filters.status == key ? 'selected' : '' }}>{{ label }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div class="col-sm-6 col-lg-3">
+                    <label class="form-label" for="filter_entity">{{ __('Entity (source or destination)', 'transitmanager') }}</label>
+                    <select class="form-select" id="filter_entity" name="entity">
+                        {% for key, label in entities %}
+                            <option value="{{ key }}" {{ filters.entity == key ? 'selected' : '' }}>{{ label }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div class="col-sm-6 col-lg-2">
+                    <label class="form-label" for="filter_q">{{ __('Search', 'transitmanager') }}</label>
+                    <input type="search" class="form-control" id="filter_q" name="q" value="{{ filters.q }}" maxlength="255"
+                           placeholder="{{ __('Reference, carrier, tracking', 'transitmanager') }}">
+                </div>
+                <div class="col-sm-6 col-lg-1">
+                    <div class="form-check mb-2">
+                        <input class="form-check-input" type="checkbox" id="filter_overdue" name="overdue" value="1" {{ filters.overdue ? 'checked' : '' }}>
+                        <label class="form-check-label" for="filter_overdue">{{ __('Overdue', 'transitmanager') }}</label>
+                    </div>
+                </div>
+                <input type="hidden" name="sort" value="{{ filters.sort }}">
+                <input type="hidden" name="order" value="{{ filters.order }}">
+                <div class="col-sm-12 col-lg-2 d-flex gap-2">
+                    <button type="submit" class="btn btn-primary">
+                        <i class="ti ti-filter"></i>
+                        <span>{{ __('Filter', 'transitmanager') }}</span>
+                    </button>
+                    <a href="{{ action_url }}" class="btn btn-outline-secondary" title="{{ __('Reset filters', 'transitmanager') }}">
+                        <i class="ti ti-x"></i>
+                    </a>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <div class="card">
+        {% if rows is empty %}
+            <div class="card-body text-muted">
+                {{ __('No shipment matches these filters.', 'transitmanager') }}
+            </div>
+        {% else %}
+            <div class="table-responsive">
+                <table class="table table-hover table-card mb-0">
+                    <thead>
+                        <tr>
+                            <th>{{ __('Direction', 'transitmanager') }}</th>
+                            <th>{{ list.sort_header(__('Reference', 'transitmanager'), 'name', filters, sort_urls) }}</th>
+                            <th>{{ list.sort_header(__('Status'), 'status', filters, sort_urls) }}</th>
+                            <th>{{ __('Source entity', 'transitmanager') }}</th>
+                            <th>{{ __('Destination entity', 'transitmanager') }}</th>
+                            <th>{{ __('Sender', 'transitmanager') }}</th>
+                            <th>{{ __('Items', 'transitmanager') }}</th>
+                            <th>{{ __('Carrier', 'transitmanager') }}</th>
+                            <th>{{ list.sort_header(__('Shipped on', 'transitmanager'), 'date_shipped', filters, sort_urls) }}</th>
+                            <th>{{ list.sort_header(__('Expected arrival', 'transitmanager'), 'expected_date', filters, sort_urls) }}</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for row in rows %}
+                            <tr>
+                                <td class="text-nowrap">
+                                    {% if row.outgoing %}
+                                        <span class="badge bg-azure-lt" title="{{ __('Outgoing', 'transitmanager') }}">
+                                            <i class="ti ti-package-export"></i> {{ __('Out', 'transitmanager') }}
+                                        </span>
+                                    {% endif %}
+                                    {% if row.incoming %}
+                                        <span class="badge bg-green-lt" title="{{ __('Incoming', 'transitmanager') }}">
+                                            <i class="ti ti-package-import"></i> {{ __('In', 'transitmanager') }}
+                                        </span>
+                                    {% endif %}
+                                </td>
+                                <td><a href="{{ row.url }}">{{ row.reference }}</a></td>
+                                <td>
+                                    <span class="badge {{ status_class[row.status] ?? 'bg-secondary-lt' }}">{{ row.status_label }}</span>
+                                    {% if row.is_overdue %}
+                                        <span class="badge bg-red-lt ms-1">{{ __('Overdue', 'transitmanager') }}</span>
+                                    {% endif %}
+                                </td>
+                                <td>{{ row.source }}</td>
+                                <td>{{ row.destination }}</td>
+                                <td>{{ row.sender }}</td>
+                                <td class="text-nowrap">
+                                    {{ row.total }}
+                                    {% if row.awaiting > 0 and row.awaiting != row.total %}
+                                        <div class="text-muted small">{{ __('%d awaiting', 'transitmanager')|format(row.awaiting) }}</div>
+                                    {% endif %}
+                                    {% if row.refused > 0 %}
+                                        <div class="text-danger small">{{ __('%d refused', 'transitmanager')|format(row.refused) }}</div>
+                                    {% endif %}
+                                </td>
+                                <td>
+                                    {{ row.carrier }}
+                                    {% if row.tracking is not empty %}
+                                        <div class="text-muted small">{{ row.tracking }}</div>
+                                    {% endif %}
+                                </td>
+                                <td>{{ row.date_shipped|formatted_datetime }}</td>
+                                <td>{{ row.expected_date is not empty ? row.expected_date|formatted_date : '' }}</td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        {% endif %}
+        <div class="card-footer d-flex align-items-center">
+            <span class="text-muted">{{ __('%1$d-%2$d of %3$d', 'transitmanager')|format(first, last, total) }}</span>
+            <div class="ms-auto btn-group">
+                {% if prev_url is not empty %}
+                    <a href="{{ prev_url }}" class="btn btn-sm btn-outline-secondary" title="{{ __('Previous') }}"><i class="ti ti-chevron-left"></i></a>
+                {% endif %}
+                {% if next_url is not empty %}
+                    <a href="{{ next_url }}" class="btn btn-sm btn-outline-secondary" title="{{ __('Next') }}"><i class="ti ti-chevron-right"></i></a>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+</div>

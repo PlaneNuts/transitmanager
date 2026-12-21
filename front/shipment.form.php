@@ -195,7 +195,7 @@ if (isset($_GET['ship'])) {
     $form = ShipmentManager::prepareShipForm(ShipmentManager::normalizeItems($requested), $reship);
     $form['errors'] = array_merge($reship_errors, $form['errors']);
 
-    Html::header(__('Ship to another entity', 'transitmanager'), '', 'plugins', Menu::ENTRY_OUTGOING);
+    Html::header(__('Ship to another entity', 'transitmanager'), '', 'plugins', Menu::ENTRY_SHIPMENTS);
     TemplateRenderer::getInstance()->display('@transitmanager/ship_form.html.twig', [
         'ready'        => Config::getInstance()->isReadyForShipping(),
         'items'        => $form['items'],
@@ -229,6 +229,6 @@ if (!$shipment->canViewItem()) {
     throw new AccessDeniedHttpException();
 }
 
-Html::header(Shipment::getTypeName(1), '', 'plugins', $shipment->isSenderSide() ? Menu::ENTRY_OUTGOING : Menu::ENTRY_INCOMING);
+Html::header(Shipment::getTypeName(1), '', 'plugins', Menu::ENTRY_SHIPMENTS);
 $shipment->display(['id' => $id]);
 Html::footer();

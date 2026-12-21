@@ -62,12 +62,15 @@ recursive parent), not only on the active profile. This is deliberate; see SPEC.
 - **Ship one asset:** open the asset, *Transit* tab, *Ship to another entity*.
 - **Ship several:** select them in an asset list, bulk action *Ship to another entity*.
   Peripherals connected to a shipped computer are offered pre-ticked.
-- **Navigation:** under Plugins, *Outgoing shipments*, *Incoming shipments* and *Transit
-  configuration* (each shown only with the matching right). *Add* on Outgoing opens the ship form.
-- **Follow shipments:** *Outgoing shipments*.
+- **Navigation:** under Plugins, *Shipments* and *Transit configuration* (each shown only with
+  the matching right). *Add* (or *Ship to another entity* on the list) opens the ship form.
+- **Follow shipments:** *Shipments* lists incoming and outgoing shipments in one table. Filter
+  by direction, status (open by default), entity on either side, text (reference, carrier,
+  tracking) and overdue; sort by reference, status, shipped or expected date. Each row is marked
+  *Out*, *In*, or both.
 - **Cancel:** open the shipment. The sender, anyone with *Ship* in the source entity, or a
   *Cancel any* supervisor can cancel. Items get their previous status back.
-- **Receive:** *Incoming shipments*, open the shipment, tick what arrived,
+- **Receive:** *Shipments* (direction *Incoming*), open the shipment, tick what arrived,
   optionally set location, user, group and technician, then *Confirm receipt*. Ticked items are
   transferred to your entity with the configured transfer profile. Unticked items are marked
   *missing*, stay locked with the sender, and can still be received later.

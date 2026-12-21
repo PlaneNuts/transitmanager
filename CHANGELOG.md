@@ -15,6 +15,10 @@
     cancelled.
 - Line details on the shipment page: who changed the status, when, why, and the shipment a
   re-shipped item went out in.
+- One *Shipments* list for incoming and outgoing shipments, with filters (direction, status,
+  entity, text, overdue), sortable columns and paging. It replaces the *Outgoing shipments*
+  (GLPI search) and *Incoming shipments* pages and their two sidebar entries; the old Incoming
+  URL redirects to the list filtered on incoming.
 
 ### Changed
 - Schema: `status_reason`, `users_id_status`, `date_status` and `reshipped_to` on shipment lines

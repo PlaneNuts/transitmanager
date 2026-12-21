@@ -178,14 +178,6 @@ class Shipment extends CommonDBTM
         return RightResolver::currentUserCanReceive($destination);
     }
 
-    /**
-     * Is the current user on the sending side (as opposed to receive-only)? Decides which
-     * menu entry the page belongs to; not a security check.
-     */
-    public function isSenderSide(): bool
-    {
-        return self::canViewOutgoing() && Session::haveAccessToEntity((int) $this->fields['entities_id']);
-    }
 
     /**
      * SPEC §4.3 + §5.2: Receive for the destination (any profile), a claimable status, and at
