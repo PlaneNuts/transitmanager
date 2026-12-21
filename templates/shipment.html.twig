@@ -1,8 +1,10 @@
 {#
  # transitmanager plugin for GLPI: shipment page, main tab (SPEC.md §8.6)
  # Lines are shown from their snapshot only: people on the receiving side must not see
- # live data from the source entity.
+ # live data from the source entity. A received line links to the asset only if the session
+ # can see it (it is then in the destination entity).
  #}
+{% import 'components/form/fields_macros.html.twig' as fields %}
 {% set status_class = {
     'in_transit': 'bg-blue-lt',
     'receiving': 'bg-blue-lt',
@@ -79,6 +81,11 @@
             <table class="table table-hover table-card mb-0">
                 <thead>
                     <tr>
+                        {% if can_receive %}
+                            <th style="width: 3rem" title="{{ __('Arrived', 'transitmanager') }}">
+                                <i class="ti ti-package-import"></i>
+                            </th>
+                        {% endif %}
                         <th>{{ __('Type') }}</th>
                         <th>{{ __('Name') }}</th>
                         <th>{{ __('Serial number') }}</th>
@@ -91,9 +98,23 @@
                 <tbody>
                     {% for line in lines %}
                         <tr>
+                            {% if can_receive %}
+                                <td>
+                                    {% if line.receivable %}
+                                        {# Belongs to the receive form below (HTML form attribute). #}
+                                        <input class="form-check-input" type="checkbox" form="transitmanager-receive"
+                                               name="lines[]" value="{{ line.id }}" id="receive_line_{{ line.id }}" checked
+                                               aria-label="{{ __('Arrived', 'transitmanager') }}">
+                                    {% endif %}
+                                </td>
+                            {% endif %}
                             <td>{{ line.snapshot.type_label ?? line.itemtype }}</td>
                             <td>
-                                {{ line.snapshot.name ?? ('#' ~ line.items_id) }}
+                                {% if line.item_url is not empty %}
+                                    <a href="{{ line.item_url }}">{{ line.snapshot.name ?? ('#' ~ line.items_id) }}</a>
+                                {% else %}
+                                    {{ line.snapshot.name ?? ('#' ~ line.items_id) }}
+                                {% endif %}
                                 {% if line.is_connected_to %}
                                     <i class="ti ti-plug-connected text-muted ms-1" title="{{ __('Connected item', 'transitmanager') }}"></i>
                                 {% endif %}
@@ -102,13 +123,76 @@
                             <td>{{ line.snapshot.otherserial ?? '' }}</td>
                             <td>{{ line.snapshot.model ?? '' }}</td>
                             <td>{{ line.snapshot.manufacturer ?? '' }}</td>
-                            <td>{{ line.status_label }}</td>
+                            <td>
+                                {{ line.status_label }}
+                                {% if line.date_received is not empty %}
+                                    <div class="text-muted small">
+                                        {{ line.date_received|formatted_datetime }}{% if line.receiver %} ({{ line.receiver }}){% endif %}
+                                    </div>
+                                {% endif %}
+                                {% if line.error_message is not empty %}
+                                    <div class="text-danger small">
+                                        <i class="ti ti-alert-triangle"></i> {{ line.error_message }}
+                                    </div>
+                                {% endif %}
+                            </td>
                         </tr>
                     {% endfor %}
                 </tbody>
             </table>
         </div>
     </div>
+
+    {% if can_receive %}
+        <div class="card mb-3 border-success">
+            <div class="card-header">
+                <h3 class="card-title"><i class="ti ti-package-import me-2"></i>{{ __('Receive this shipment', 'transitmanager') }}</h3>
+            </div>
+            <div class="card-body">
+                {% if not receive_ready %}
+                    <div class="alert alert-warning" role="alert">
+                        <i class="ti ti-alert-triangle me-2"></i>
+                        {{ __('No transfer profile is configured: ask an administrator to set one in the plugin configuration.', 'transitmanager') }}
+                    </div>
+                {% else %}
+                    <form method="post" action="{{ form_url }}" id="transitmanager-receive">
+                        <input type="hidden" name="_glpi_csrf_token" value="{{ csrf_token() }}">
+                        <input type="hidden" name="id" value="{{ item.fields['id'] }}">
+                        <p class="text-muted">
+                            {{ __('Tick the items that arrived in the list above. They move to %s; unticked items are marked missing and stay with the sender, still in transit.', 'transitmanager')|format(destination) }}
+                        </p>
+                        <div class="row">
+                            {{ fields.dropdownArrayField('locations_id', 0, receipt_choices.locations, 'Location'|itemtype_name, {
+                                'helper': __('Left empty: the location set by the transfer profile is kept.', 'transitmanager'),
+                            }) }}
+                            {{ fields.dropdownArrayField('users_id', 0, receipt_choices.users, 'User'|itemtype_name, {
+                                'helper': __('Left empty: the user is cleared.', 'transitmanager'),
+                            }) }}
+                            {{ fields.dropdownArrayField('groups_id', 0, receipt_choices.groups, 'Group'|itemtype_name, {
+                                'helper': __('Left empty: the groups are cleared.', 'transitmanager'),
+                            }) }}
+                            {{ fields.dropdownArrayField('users_id_tech', 0, receipt_choices.users, __('Technician in charge'), {
+                                'helper': __('Left empty: unchanged.', 'transitmanager'),
+                            }) }}
+                        </div>
+                        <p class="text-muted small mb-3">
+                            {% if received_status is not empty %}
+                                {{ __('Received items get the status "%s".', 'transitmanager')|format(received_status) }}
+                            {% else %}
+                                {{ __('Received items get back the status they had before shipping, if the in-transit status was set by this plugin.', 'transitmanager') }}
+                            {% endif %}
+                            {{ __('These values apply to every ticked item.', 'transitmanager') }}
+                        </p>
+                        <button type="submit" name="receive" value="1" class="btn btn-success"
+                                data-transitmanager-confirm="{{ __('Confirm receipt of the ticked items? They will be transferred to %s.', 'transitmanager')|format(destination) }}">
+                            <i class="ti ti-package-import"></i>
+                            <span>{{ __('Confirm receipt', 'transitmanager') }}</span>
+                        </button>
+                    </form>
+                {% endif %}
+            </div>
+        </div>
+    {% endif %}
 
     {% if can_cancel %}
         <div class="card mb-3 border-danger">

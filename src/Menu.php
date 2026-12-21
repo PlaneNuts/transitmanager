@@ -12,7 +12,7 @@ use CommonGLPI;
 use Session;
 
 /**
- * Plugins > Transit menu entry (SPEC.md §8.10). Incoming is added in P2.
+ * Plugins > Transit menu entry (SPEC.md §8.10): Outgoing, Incoming, Configuration.
  */
 class Menu extends CommonGLPI
 {
@@ -31,6 +31,14 @@ class Menu extends CommonGLPI
         return Shipment::canView() || Session::haveRight(Config::$rightname, READ);
     }
 
+    public static function getIncomingUrl(bool $full = true): string
+    {
+        /** @var array $CFG_GLPI */
+        global $CFG_GLPI;
+
+        return ($full ? $CFG_GLPI['root_doc'] : '') . '/plugins/transitmanager/front/incoming.php';
+    }
+
     public static function getMenuContent()
     {
         if (!self::canView()) {
@@ -39,7 +47,7 @@ class Menu extends CommonGLPI
 
         $options = [];
 
-        if (Shipment::canView()) {
+        if (Shipment::canViewOutgoing()) {
             $outgoing = [
                 'title' => __('Outgoing shipments', 'transitmanager'),
                 'page'  => Shipment::getSearchURL(false),
@@ -54,6 +62,14 @@ class Menu extends CommonGLPI
             $options['outgoing'] = $outgoing;
         }
 
+        if (Shipment::canViewIncoming()) {
+            $options['incoming'] = [
+                'title' => __('Incoming shipments', 'transitmanager'),
+                'page'  => self::getIncomingUrl(false),
+                'icon'  => 'ti ti-package-import',
+            ];
+        }
+
         if (Session::haveRight(Config::$rightname, READ)) {
             $options['config'] = [
                 'title' => __('Configuration'),
@@ -62,6 +78,9 @@ class Menu extends CommonGLPI
             ];
         }
 
+        if ($options === []) {
+            return false;
+        }
         $first = reset($options);
 
         return [

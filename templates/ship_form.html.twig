@@ -74,9 +74,14 @@
                             {% for line in connected %}
                                 <tr>
                                     <td>
-                                        <input class="form-check-input" type="checkbox" checked
-                                               id="connected_{{ loop.index }}"
-                                               name="items[{{ line.itemtype }}][]" value="{{ line.items_id }}">
+                                        {% if line.forced %}
+                                            <input type="hidden" name="items[{{ line.itemtype }}][]" value="{{ line.items_id }}">
+                                            <i class="ti ti-lock text-muted" title="{{ __('Moved with its host by the transfer profile', 'transitmanager') }}"></i>
+                                        {% else %}
+                                            <input class="form-check-input" type="checkbox" checked
+                                                   id="connected_{{ loop.index }}"
+                                                   name="items[{{ line.itemtype }}][]" value="{{ line.items_id }}">
+                                        {% endif %}
                                     </td>
                                     <td>{{ line.type_label }}</td>
                                     <td>
@@ -98,6 +103,11 @@
                 {% if connected is not empty %}
                     <div class="card-footer text-muted">
                         {{ __('Connected items are included by default. Untick those that stay behind.', 'transitmanager') }}
+                        {% if connected|filter(c => c.forced) is not empty %}
+                            <br>
+                            <i class="ti ti-lock"></i>
+                            {{ __('Locked items are always moved with their host by the configured transfer profile: to leave one behind, disconnect it first.', 'transitmanager') }}
+                        {% endif %}
                     </div>
                 {% endif %}
             </div>

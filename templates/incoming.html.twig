@@ -1,0 +1,93 @@
+{#
+ # transitmanager plugin for GLPI: incoming shipments (SPEC.md §8.5)
+ #}
+{% set status_class = {
+    'in_transit': 'bg-blue-lt',
+    'receiving': 'bg-blue-lt',
+    'received': 'bg-green-lt',
+    'partially_received': 'bg-yellow-lt',
+    'refused': 'bg-red-lt',
+    'cancelled': 'bg-secondary-lt',
+    'closed': 'bg-secondary-lt',
+} %}
+
+<div class="container-fluid">
+    <div class="card">
+        <div class="card-header">
+            <h3 class="card-title"><i class="ti ti-package-import me-2"></i>{{ __('Incoming shipments', 'transitmanager') }}</h3>
+            <div class="card-actions btn-group" role="group">
+                <a href="{{ open_url }}" class="btn btn-sm {{ filter == 'open' ? 'btn-primary' : 'btn-outline-secondary' }}">
+                    {{ __('To receive', 'transitmanager') }}
+                </a>
+                <a href="{{ all_url }}" class="btn btn-sm {{ filter == 'all' ? 'btn-primary' : 'btn-outline-secondary' }}">
+                    {{ __('All') }}
+                </a>
+            </div>
+        </div>
+
+        {% if rows is empty %}
+            <div class="card-body text-muted">
+                {{ filter == 'open' ? __('No shipment is waiting to be received.', 'transitmanager') : __('No incoming shipment.', 'transitmanager') }}
+            </div>
+        {% else %}
+            <div class="table-responsive">
+                <table class="table table-hover table-card mb-0">
+                    <thead>
+                        <tr>
+                            <th>{{ __('Reference', 'transitmanager') }}</th>
+                            <th>{{ __('Status') }}</th>
+                            <th>{{ __('Source entity', 'transitmanager') }}</th>
+                            <th>{{ __('Destination entity', 'transitmanager') }}</th>
+                            <th>{{ __('Sender', 'transitmanager') }}</th>
+                            <th>{{ __('Items', 'transitmanager') }}</th>
+                            <th>{{ __('Carrier', 'transitmanager') }}</th>
+                            <th>{{ __('Shipped on', 'transitmanager') }}</th>
+                            <th>{{ __('Expected arrival', 'transitmanager') }}</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for row in rows %}
+                            <tr>
+                                <td><a href="{{ row.url }}">{{ row.reference }}</a></td>
+                                <td>
+                                    <span class="badge {{ status_class[row.status] ?? 'bg-secondary-lt' }}">{{ row.status_label }}</span>
+                                    {% if row.is_overdue %}
+                                        <span class="badge bg-red-lt ms-1">{{ __('Overdue', 'transitmanager') }}</span>
+                                    {% endif %}
+                                </td>
+                                <td>{{ row.source }}</td>
+                                <td>{{ row.destination }}</td>
+                                <td>{{ row.sender }}</td>
+                                <td>
+                                    {{ row.total }}
+                                    {% if row.awaiting > 0 and row.awaiting != row.total %}
+                                        <span class="text-muted small">({{ __('%d to receive', 'transitmanager')|format(row.awaiting) }})</span>
+                                    {% endif %}
+                                </td>
+                                <td>
+                                    {{ row.carrier }}
+                                    {% if row.tracking is not empty %}
+                                        <div class="text-muted small">{{ row.tracking }}</div>
+                                    {% endif %}
+                                </td>
+                                <td>{{ row.date_shipped|formatted_datetime }}</td>
+                                <td>{{ row.expected_date is not empty ? row.expected_date|formatted_date : '' }}</td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            <div class="card-footer d-flex align-items-center">
+                <span class="text-muted">{{ __('%1$d-%2$d of %3$d', 'transitmanager')|format(first, last, total) }}</span>
+                <div class="ms-auto btn-group">
+                    {% if prev_url is not empty %}
+                        <a href="{{ prev_url }}" class="btn btn-sm btn-outline-secondary" title="{{ __('Previous') }}"><i class="ti ti-chevron-left"></i></a>
+                    {% endif %}
+                    {% if next_url is not empty %}
+                        <a href="{{ next_url }}" class="btn btn-sm btn-outline-secondary" title="{{ __('Next') }}"><i class="ti ti-chevron-right"></i></a>
+                    {% endif %}
+                </div>
+            </div>
+        {% endif %}
+    </div>
+</div>

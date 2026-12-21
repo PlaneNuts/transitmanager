@@ -166,20 +166,54 @@ final class ShipmentManager
         }
 
         // Connected peripherals of shipped hosts, offered pre-ticked (SPEC decision "connected items").
-        foreach ($result['items'] as $host) {
+        // Types the transfer profile moves with their host are mandatory ("forced"): the host
+        // can't be shipped without them (see checkConnectedItems()).
+        $moved_types = Config::getInstance()->getConnectedTypesMovedWithHost();
+        foreach ($result['items'] as $index => $host) {
+            $host_connected = [];
+            $blocked        = null;
             foreach (self::getConnectedItems($host['itemtype'], $host['items_id']) as $peripheral) {
                 $key = $peripheral::class . ':' . $peripheral->getID();
                 if (isset($seen[$key])) {
                     continue;
                 }
-                if (self::checkItemShippable($peripheral) !== null || $peripheral->getEntityID() !== $result['source']) {
+                $forced = in_array($peripheral::class, $moved_types, true);
+                $reason = self::checkItemShippable($peripheral);
+                if ($reason === null && $peripheral->getEntityID() !== $result['source']) {
+                    $reason = __('it is in another entity.', 'transitmanager');
+                }
+                if ($reason !== null) {
+                    if ($forced) {
+                        $blocked = sprintf(
+                            __('%1$s cannot be shipped: the transfer profile moves its connected item %2$s with it, which cannot be shipped (%3$s)', 'transitmanager'),
+                            $host['name'],
+                            $peripheral->getNameID(),
+                            $reason
+                        );
+                        break;
+                    }
                     continue;
                 }
-                $seen[$key] = true;
-                $result['connected'][] = self::describeItem($peripheral) + [
-                    'host' => $host['name'],
+                $host_connected[$key] = self::describeItem($peripheral) + [
+                    'host'   => $host['name'],
+                    'forced' => $forced,
                 ];
             }
+
+            if ($blocked !== null) {
+                $result['errors'][] = $blocked;
+                unset($result['items'][$index]);
+                continue;
+            }
+            foreach ($host_connected as $key => $connected) {
+                $seen[$key] = true;
+                $result['connected'][] = $connected;
+            }
+        }
+        $result['items'] = array_values($result['items']);
+        if ($result['items'] === []) {
+            $result['connected'] = [];
+            $result['source']    = null;
         }
 
         return $result;
@@ -303,6 +337,8 @@ final class ShipmentManager
         if ($items === [] && $errors === []) {
             $errors[] = __('Select at least one item to ship.', 'transitmanager');
         }
+
+        array_push($errors, ...self::checkConnectedItems($items));
 
         $clean_details = self::validateDetails($details, $errors);
 
@@ -517,6 +553,44 @@ final class ShipmentManager
             }
         }
         return array_map('array_values', $clean);
+    }
+
+    /**
+     * A host can't be shipped without the connected items the transfer profile moves along
+     * with it (keep_dc_*): at receipt, Transfer would either move an item nobody shipped, or
+     * hit its lock and roll back (SPEC §6.2).
+     *
+     * @param CommonDBTM[] $items
+     * @return string[] errors
+     */
+    private static function checkConnectedItems(array $items): array
+    {
+        $moved_types = Config::getInstance()->getConnectedTypesMovedWithHost();
+        if ($moved_types === []) {
+            return [];
+        }
+
+        $selected = [];
+        foreach ($items as $item) {
+            $selected[$item::class . ':' . $item->getID()] = true;
+        }
+
+        $errors = [];
+        foreach ($items as $item) {
+            foreach (self::getConnectedItems($item::class, (int) $item->getID()) as $peripheral) {
+                if (
+                    in_array($peripheral::class, $moved_types, true)
+                    && !isset($selected[$peripheral::class . ':' . $peripheral->getID()])
+                ) {
+                    $errors[] = sprintf(
+                        __('%1$s is connected to %2$s, and the transfer profile moves connected items with their host: ship them together, or disconnect %1$s first.', 'transitmanager'),
+                        $peripheral->getNameID(),
+                        $item->getNameID()
+                    );
+                }
+            }
+        }
+        return $errors;
     }
 
     /**

@@ -177,8 +177,42 @@ class Config extends CommonDBTM
      */
     public function isReadyForShipping(): bool
     {
+        return $this->getTransferProfile() !== null;
+    }
+
+    /**
+     * The glpi_transfers profile used when a shipment is received, or null if none is set.
+     */
+    public function getTransferProfile(): ?Transfer
+    {
         $transfers_id = (int) ($this->fields['transfers_id'] ?? 0);
-        return $transfers_id > 0 && (new Transfer())->getFromDB($transfers_id);
+        $transfer     = new Transfer();
+        return $transfers_id > 0 && $transfer->getFromDB($transfers_id) ? $transfer : null;
+    }
+
+    /**
+     * Peripheral types the transfer profile moves together with their host ("keep" for
+     * direct connections, Transfer::simulateDirectConnections()). A host can only be shipped
+     * and received together with its connected items of these types.
+     *
+     * @return class-string<CommonDBTM>[]
+     */
+    public function getConnectedTypesMovedWithHost(): array
+    {
+        $transfer = $this->getTransferProfile();
+        if ($transfer === null) {
+            return [];
+        }
+        $options = [
+            Monitor::class    => 'keep_dc_monitor',
+            Peripheral::class => 'keep_dc_peripheral',
+            Phone::class      => 'keep_dc_phone',
+            Printer::class    => 'keep_dc_printer',
+        ];
+        return array_keys(array_filter(
+            $options,
+            static fn(string $field) => (int) ($transfer->fields[$field] ?? 0) === 1
+        ));
     }
 
     /**

@@ -8,7 +8,7 @@ transfer logic move them. Nobody's permissions change.
 The design specification (`SPEC.md`, referenced by section in comments) is kept outside this repository.
 
 - GLPI 11.0.x (tested target: 11.0.14), PHP 8.2+
-- Status: **P1 (ship, lock, cancel)**. Receiving arrives in P2.
+- Status: **P2 (ship, lock, cancel, receive)**. Refuse / lost / re-ship arrive in P3.
 
 ## Install
 
@@ -56,7 +56,7 @@ recursive parent), not only on the active profile. This is deliberate; see SPEC.
 - **Require update right on the item to ship it**: off by default, as requested. Turning it on
   is recommended (SPEC.md §12.3).
 
-## Using it (P1)
+## Using it
 
 - **Ship one asset:** open the asset, *Transit* tab, *Ship to another entity*.
 - **Ship several:** select them in an asset list, bulk action *Ship to another entity*.
@@ -64,6 +64,12 @@ recursive parent), not only on the active profile. This is deliberate; see SPEC.
 - **Follow shipments:** Plugins > Transit > *Outgoing shipments*.
 - **Cancel:** open the shipment. The sender, anyone with *Ship* in the source entity, or a
   *Cancel any* supervisor can cancel. Items get their previous status back.
+- **Receive:** Plugins > Transit > *Incoming shipments*, open the shipment, tick what arrived,
+  optionally set location, user, group and technician, then *Confirm receipt*. Ticked items are
+  transferred to your entity with the configured transfer profile. Unticked items are marked
+  *missing*, stay locked with the sender, and can still be received later.
+- **Connected items:** if the transfer profile moves monitors, peripherals, phones or printers
+  with their computer, those connected items must be shipped and received together with it.
 
 While in transit an asset cannot be edited, deleted or transferred (including through core
 transfers, the API and bulk actions). Inventory can still update hardware data, but never its

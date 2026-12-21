@@ -17,7 +17,8 @@ if (!Plugin::isPluginActive('transitmanager')) {
     throw new AccessDeniedHttpException();
 }
 
-if (!Shipment::canView()) {
+// Sender-side rights only: Receive alone gives the Incoming list (front/incoming.php).
+if (!Shipment::canViewOutgoing()) {
     throw new AccessDeniedHttpException();
 }
 

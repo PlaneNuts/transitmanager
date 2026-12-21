@@ -101,9 +101,26 @@ class Shipment extends CommonDBTM
         ];
     }
 
+    /**
+     * Any access to shipments. Includes Receive held through ANY profile (SPEC §4.3): core
+     * CommonDBTM::can() (used for the shipment's tabs) requires this to be true.
+     */
     public static function canView(): bool
     {
-        return Session::haveRightsOr(self::$rightname, [READ, self::SHIP, self::RECEIVE, self::CANCEL_ANY, self::VIEW_ALL]);
+        return self::canViewOutgoing() || self::canViewIncoming();
+    }
+
+    /** Outgoing list: sender-side rights in the active profile (SPEC §8.4). */
+    public static function canViewOutgoing(): bool
+    {
+        return Session::haveRightsOr(self::$rightname, [READ, self::SHIP, self::CANCEL_ANY, self::VIEW_ALL]);
+    }
+
+    /** Incoming list: Receive through any profile, or the audit / supervisor rights (SPEC §8.5). */
+    public static function canViewIncoming(): bool
+    {
+        return Session::haveRightsOr(self::$rightname, [self::VIEW_ALL, self::CANCEL_ANY])
+            || RightResolver::currentUserIsReceiver();
     }
 
     public static function canShip(): bool
@@ -133,8 +150,7 @@ class Shipment extends CommonDBTM
     }
 
     /**
-     * SPEC §4.4. P1 covers the sender side and the audit/supervisor rights; the database-based
-     * receive side is added in P2.
+     * SPEC §4.4: sender side, receive side (database-based), or audit / supervisor.
      */
     public function canViewItem(): bool
     {
@@ -159,7 +175,35 @@ class Shipment extends CommonDBTM
             return true;
         }
 
-        return false;
+        return RightResolver::currentUserCanReceive($destination);
+    }
+
+    /**
+     * Is the current user on the sending side (as opposed to receive-only)? Decides which
+     * menu entry the page belongs to; not a security check.
+     */
+    public function isSenderSide(): bool
+    {
+        return self::canViewOutgoing() && Session::haveAccessToEntity((int) $this->fields['entities_id']);
+    }
+
+    /**
+     * SPEC §4.3 + §5.2: Receive for the destination (any profile), a claimable status, and at
+     * least one line that can still arrive.
+     */
+    public function canReceive(): bool
+    {
+        if (
+            $this->isNewItem()
+            || !in_array($this->fields['status'], ReceiptManager::CLAIMABLE_STATUSES, true)
+            || !RightResolver::currentUserCanReceive((int) $this->fields['destination_entities_id'])
+        ) {
+            return false;
+        }
+        return countElementsInTable(Shipment_Item::getTable(), [
+            Shipment_Item::$items_id => $this->getID(),
+            'line_status'            => ReceiptManager::RECEIVABLE_LINE_STATUSES,
+        ]) > 0;
     }
 
     public function canUpdateItem(): bool
@@ -401,19 +445,43 @@ class Shipment extends CommonDBTM
             return false;
         }
 
+        $can_receive = $this->canReceive();
+        $lines       = [];
+        foreach (Shipment_Item::getLinesForShipment($this->getID()) as $line) {
+            $line['status_label'] = Shipment_Item::getStatusLabel((string) $line['line_status']);
+            $line['receivable']   = $can_receive && in_array($line['line_status'], ReceiptManager::RECEIVABLE_LINE_STATUSES, true);
+            $line['receiver']     = (int) $line['users_id_receiver'] > 0 ? getUserName((int) $line['users_id_receiver']) : '';
+            // Link to the live asset only once it has arrived and only if the session may see it:
+            // before that it is in the source entity, which receivers must not browse (SPEC §4.4).
+            $line['item_url'] = '';
+            if ($line['line_status'] === Shipment_Item::STATUS_RECEIVED) {
+                $asset = getItemForItemtype((string) $line['itemtype']);
+                // can() = type right (canView) + entity access (canViewItem).
+                if ($asset && $asset->can((int) $line['items_id'], READ)) {
+                    $line['item_url'] = $asset->getLinkURL();
+                }
+            }
+            $lines[] = $line;
+        }
+
+        $config = Config::getInstance();
+
         TemplateRenderer::getInstance()->display('@transitmanager/shipment.html.twig', [
-            'item'        => $this,
-            'status'      => self::getStatusLabel((string) $this->fields['status']),
-            'source'      => Dropdown::getDropdownName('glpi_entities', (int) $this->fields['entities_id']),
-            'destination' => Dropdown::getDropdownName('glpi_entities', (int) $this->fields['destination_entities_id']),
-            'sender'      => getUserName((int) $this->fields['users_id_sender']),
-            'closer'      => (int) $this->fields['users_id_closer'] > 0 ? getUserName((int) $this->fields['users_id_closer']) : '',
-            'lines'       => array_map(
-                static fn(array $line) => $line + ['status_label' => Shipment_Item::getStatusLabel((string) $line['line_status'])],
-                Shipment_Item::getLinesForShipment($this->getID())
-            ),
-            'can_cancel'  => $this->canCancel(),
-            'form_url'    => self::getFormURL(),
+            'item'            => $this,
+            'status'          => self::getStatusLabel((string) $this->fields['status']),
+            'source'          => Dropdown::getDropdownName('glpi_entities', (int) $this->fields['entities_id']),
+            'destination'     => Dropdown::getDropdownName('glpi_entities', (int) $this->fields['destination_entities_id']),
+            'sender'          => getUserName((int) $this->fields['users_id_sender']),
+            'closer'          => (int) $this->fields['users_id_closer'] > 0 ? getUserName((int) $this->fields['users_id_closer']) : '',
+            'lines'           => $lines,
+            'can_cancel'      => $this->canCancel(),
+            'can_receive'     => $can_receive,
+            'receipt_choices' => $can_receive ? ReceiptManager::getReceiptChoices((int) $this->fields['destination_entities_id']) : [],
+            'receive_ready'   => $config->getTransferProfile() !== null,
+            'received_status' => (int) $config->fields['states_id_received'] > 0
+                ? Dropdown::getDropdownName('glpi_states', (int) $config->fields['states_id_received'])
+                : '',
+            'form_url'        => self::getFormURL(),
         ]);
         return true;
     }
