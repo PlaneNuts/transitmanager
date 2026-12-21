@@ -11,6 +11,10 @@
  *   POST ship                          create the shipment
  *   POST cancel                        cancel an in-transit shipment
  *   POST receive                       receive the ticked lines of a shipment
+ *   POST line_action=refuse|cancel|mark_lost|acknowledge
+ *                                      line actions on a shipment (SPEC §5.2)
+ *   POST open_reship                   open the ship form with the selected missing lines
+ *   GET  ?ship=1&reship[]=line_id      ship form preloaded with missing items to re-ship
  *   GET  ?id=N                         shipment page
  *
  * CSRF is checked by GLPI 11 on every POST (CheckCsrfListener). Every right is rechecked in
@@ -21,6 +25,7 @@ use Glpi\Application\View\TemplateRenderer;
 use Glpi\Exception\Http\AccessDeniedHttpException;
 use Glpi\Exception\Http\NotFoundHttpException;
 use GlpiPlugin\Transitmanager\Config;
+use GlpiPlugin\Transitmanager\LineActionManager;
 use GlpiPlugin\Transitmanager\Menu;
 use GlpiPlugin\Transitmanager\ReceiptManager;
 use GlpiPlugin\Transitmanager\RightResolver;
@@ -47,7 +52,11 @@ if (isset($_POST['ship'])) {
         throw new AccessDeniedHttpException();
     }
 
-    $items = ShipmentManager::normalizeItems($_POST['items'] ?? []);
+    $items  = ShipmentManager::normalizeItems($_POST['items'] ?? []);
+    $reship = array_values(array_filter(
+        array_map('intval', is_array($_POST['reship'] ?? null) ? $_POST['reship'] : []),
+        static fn(int $id) => $id > 0
+    ));
     try {
         $shipment = ShipmentManager::ship(
             $items,
@@ -57,7 +66,8 @@ if (isset($_POST['ship'])) {
                 'tracking_number' => (string) ($_POST['tracking_number'] ?? ''),
                 'expected_date'   => (string) ($_POST['expected_date'] ?? ''),
                 'comment'         => (string) ($_POST['comment'] ?? ''),
-            ]
+            ],
+            $reship
         );
         Session::addMessageAfterRedirect(htmlescape(sprintf(
             __('Shipment %s created. The items are now in transit.', 'transitmanager'),
@@ -66,8 +76,49 @@ if (isset($_POST['ship'])) {
         Html::redirect(Shipment::getFormURLWithID($shipment->getID()));
     } catch (ShipmentException $e) {
         $add_errors($e->getReasons());
-        Html::redirect(Shipment::getShipFormUrl($items));
+        Html::redirect(Shipment::getShipFormUrl($items, false, $reship));
     }
+    return;
+}
+
+// --------------------------------------- POST refuse / cancel / lost / return
+if (isset($_POST['line_action'])) {
+    $shipments_id = (int) ($_POST['id'] ?? 0);
+    $action       = (string) $_POST['line_action'];
+    try {
+        $count = LineActionManager::apply(
+            $shipments_id,
+            $action,
+            $_POST['lines'] ?? [],
+            (string) ($_POST['status_reason'] ?? '')
+        );
+        Session::addMessageAfterRedirect(htmlescape(sprintf(
+            __('%1$s: %2$d item(s).', 'transitmanager'),
+            LineActionManager::getActionLabel($action),
+            $count
+        )));
+    } catch (ShipmentException $e) {
+        $add_errors($e->getReasons());
+    }
+    Html::redirect(Shipment::getFormURLWithID($shipments_id));
+    return;
+}
+
+// -------------------------------------------------------- POST open_reship
+// Changes nothing: checks the selection, then opens the ship form, where the re-ship happens.
+if (isset($_POST['open_reship'])) {
+    $shipments_id = (int) ($_POST['id'] ?? 0);
+    if (!Shipment::canShip()) {
+        throw new AccessDeniedHttpException();
+    }
+    $errors = [];
+    $lines  = ShipmentManager::loadReshipLines($_POST['lines'] ?? [], $errors);
+    if ($errors !== [] || $lines === []) {
+        $add_errors($errors !== [] ? $errors : [__('Select at least one missing item.', 'transitmanager')]);
+        Html::redirect(Shipment::getFormURLWithID($shipments_id));
+        return;
+    }
+    Html::redirect(Shipment::getShipFormUrl([], false, array_column($lines, 'id')));
     return;
 }
 
@@ -138,7 +189,11 @@ if (isset($_GET['ship'])) {
         $requested = $_GET['items'] ?? [];
     }
 
-    $form = ShipmentManager::prepareShipForm(ShipmentManager::normalizeItems($requested));
+    $reship_errors = [];
+    $reship        = ShipmentManager::loadReshipLines($_GET['reship'] ?? [], $reship_errors);
+
+    $form = ShipmentManager::prepareShipForm(ShipmentManager::normalizeItems($requested), $reship);
+    $form['errors'] = array_merge($reship_errors, $form['errors']);
 
     Html::header(__('Ship to another entity', 'transitmanager'), '', 'plugins', Menu::ENTRY_OUTGOING);
     TemplateRenderer::getInstance()->display('@transitmanager/ship_form.html.twig', [
@@ -149,6 +204,8 @@ if (isset($_GET['ship'])) {
         'source'       => $form['source'] !== null ? Dropdown::getDropdownName('glpi_entities', $form['source']) : '',
         // -1 placeholder: the root entity is id 0, so 0 cannot mean "nothing chosen".
         'destinations' => $form['source'] !== null ? [-1 => '-----'] + ShipmentManager::getDestinationChoices($form['source']) : [],
+        'default_destination' => $form['default_destination'],
+        'reship'       => $form['reship'],
         'form_url'     => Shipment::getFormURL(),
         'list_url'     => Shipment::getSearchURL(),
         'today'        => date('Y-m-d', strtotime($_SESSION['glpi_currenttime'])),

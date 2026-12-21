@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.4.0 (unreleased)
+
+### Added
+- P3: refuse, resolve and re-ship.
+  - Receivers can refuse items, with a required reason. Refused items stay locked with the
+    sender until the sender acknowledges the return.
+  - Senders (the original sender, Ship holders of the source entity, or Cancel any) can, per
+    item: acknowledge a return, cancel an item, mark it lost (configured "lost" status), or
+    re-ship a missing item in a new shipment.
+  - Server-side transition table (`Workflow`): every line action is checked against the line's
+    current status, read under a claim on the shipment, so concurrent actions can't interleave.
+  - Shipments close by themselves once every item is settled; *cancelled* when every item was
+    cancelled.
+- Line details on the shipment page: who changed the status, when, why, and the shipment a
+  re-shipped item went out in.
+
+### Changed
+- Schema: `status_reason`, `users_id_status`, `date_status` and `reshipped_to` on shipment lines
+  (added by the upgrade).
+- Receive re-reads the shipment's lines after claiming it, and stops if a ticked item changed in
+  the meantime (for example cancelled by the sender).
+- Cancelling a whole shipment also returns any refused items.
+- A re-shipped item keeps the status it had before its first shipment, so a later cancel or
+  return restores that one.
+- Shipment status labels: *Being processed* (was *Being received*), *Refused, awaiting return*.
+
 ## 0.3.0 (unreleased)
 
 ### Added

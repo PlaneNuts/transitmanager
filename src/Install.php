@@ -137,6 +137,10 @@ final class Install
                 `receipt_groups_id` int unsigned NOT NULL DEFAULT '0',
                 `receipt_users_id_tech` int unsigned NOT NULL DEFAULT '0',
                 `error_message` text,
+                `status_reason` text,
+                `users_id_status` int unsigned NOT NULL DEFAULT '0',
+                `date_status` timestamp NULL DEFAULT NULL,
+                `reshipped_to` int unsigned NOT NULL DEFAULT '0',
                 `date_mod` timestamp NULL DEFAULT NULL,
                 PRIMARY KEY (`id`),
                 KEY `plugin_transitmanager_shipments_id` (`plugin_transitmanager_shipments_id`),
@@ -149,6 +153,8 @@ final class Install
                 KEY `receipt_users_id` (`receipt_users_id`),
                 KEY `receipt_groups_id` (`receipt_groups_id`),
                 KEY `receipt_users_id_tech` (`receipt_users_id_tech`),
+                KEY `users_id_status` (`users_id_status`),
+                KEY `reshipped_to` (`reshipped_to`),
                 KEY `date_mod` (`date_mod`)
             ) {$options}");
         }
@@ -199,6 +205,15 @@ final class Install
         // 0.2.0: status the plugin applied while in transit, so cancel only restores what it changed.
         $migration->addField(self::TABLE_ITEMS, 'applied_states_id', 'fkey', ['after' => 'previous_states_id']);
         $migration->addKey(self::TABLE_ITEMS, 'applied_states_id');
+
+        // 0.4.0: who changed a line's status last (refuse, cancel, lost, re-ship, return), why,
+        // and the shipment a re-shipped line went out again in.
+        $migration->addField(self::TABLE_ITEMS, 'status_reason', 'text', ['after' => 'error_message']);
+        $migration->addField(self::TABLE_ITEMS, 'users_id_status', 'fkey', ['after' => 'status_reason']);
+        $migration->addField(self::TABLE_ITEMS, 'date_status', 'timestamp', ['after' => 'users_id_status']);
+        $migration->addField(self::TABLE_ITEMS, 'reshipped_to', 'fkey', ['after' => 'date_status']);
+        $migration->addKey(self::TABLE_ITEMS, 'users_id_status');
+        $migration->addKey(self::TABLE_ITEMS, 'reshipped_to');
     }
 
     private static function createDefaultConfig(): void

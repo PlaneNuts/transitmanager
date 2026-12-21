@@ -19,7 +19,7 @@ use Throwable;
 use Toolbox;
 
 /**
- * Ship and cancel (SPEC.md §4.2, §4.5, §5.2, §6.1). All writes to shipments, lines, locks and
+ * Ship (including re-ship of missing items) and cancel (SPEC.md §4.2, §4.5, §5.2, §6.1). All writes to shipments, lines, locks and
  * asset statuses go through here; every check runs on the server for every POST.
  */
 final class ShipmentManager
@@ -33,8 +33,10 @@ final class ShipmentManager
     /**
      * Can the current user ship this asset (destination aside)? Returns null when shippable,
      * otherwise a translated reason.
+     *
+     * @param int $reship_line_id when re-shipping: the missing line whose lock may be taken over
      */
-    public static function checkItemShippable(CommonDBTM $item): ?string
+    public static function checkItemShippable(CommonDBTM $item, int $reship_line_id = 0): ?string
     {
         $config = Config::getInstance();
 
@@ -62,10 +64,70 @@ final class ShipmentManager
         if ((int) $config->fields['require_item_update_right'] === 1 && !$item->canUpdateItem()) {
             return __('You need the right to update this item to ship it.', 'transitmanager');
         }
-        if (TransitLock::isLocked($item::class, (int) $item->getID())) {
+        $lock = TransitLock::get($item::class, (int) $item->getID());
+        if (
+            $lock !== null
+            && ($reship_line_id === 0 || (int) $lock['plugin_transitmanager_shipments_items_id'] !== $reship_line_id)
+        ) {
             return __('This item is already in transit.', 'transitmanager');
         }
         return null;
+    }
+
+    /**
+     * Missing lines to re-ship (SPEC §5.2), checked for the current user: the line can be
+     * re-shipped, the old shipment allows it, the user has the cancel check on it (§4.5), and
+     * the line still holds the item's lock.
+     *
+     * @param mixed $posted line ids (untrusted)
+     * @param string[] $errors
+     * @return array<string, array> "itemtype:id" => line row (with 'shipment_name')
+     */
+    public static function loadReshipLines(mixed $posted, array &$errors): array
+    {
+        $lines = [];
+        foreach (is_array($posted) ? $posted : [] as $line_id) {
+            $line_id = filter_var($line_id, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+            if ($line_id === false) {
+                continue;
+            }
+            $line     = new Shipment_Item();
+            $shipment = new Shipment();
+            if (
+                !$line->getFromDB($line_id)
+                || !$shipment->getFromDB((int) $line->fields[Shipment_Item::$items_id])
+                || !$shipment->isSenderAuthority()
+            ) {
+                $errors[] = __('One of the items to re-ship was not found, or you cannot re-ship it.', 'transitmanager');
+                continue;
+            }
+            $name = (string) ($line->getSnapshot()['name'] ?? ('#' . $line->fields['items_id']));
+            if (!Workflow::allows(Workflow::ACTION_RESHIP, (string) $line->fields['line_status'])) {
+                $errors[] = sprintf(__('%s: only missing items can be re-shipped.', 'transitmanager'), $name);
+                continue;
+            }
+            if (!in_array($shipment->fields['status'], Workflow::ACTIONABLE_SHIPMENT_STATUSES[Workflow::ACTION_RESHIP], true)) {
+                $errors[] = sprintf(__('%1$s: shipment %2$s is being processed. Try again in a moment.', 'transitmanager'), $name, $shipment->fields['name']);
+                continue;
+            }
+            $lines[$line->fields['itemtype'] . ':' . $line->fields['items_id']] = $line->fields + [
+                'shipment_name' => (string) $shipment->fields['name'],
+            ];
+        }
+        return $lines;
+    }
+
+    /**
+     * @param array<string, array> $reship as returned by loadReshipLines()
+     * @return array<string, int[]> itemtype => ids
+     */
+    private static function reshipItems(array $reship): array
+    {
+        $items = [];
+        foreach ($reship as $line) {
+            $items[(string) $line['itemtype']][] = (int) $line['items_id'];
+        }
+        return $items;
     }
 
     /**
@@ -133,13 +195,15 @@ final class ShipmentManager
      * Load the requested items for the ship form and add their connected peripherals.
      *
      * @param array<string, int[]> $requested itemtype => ids (untrusted)
-     * @return array{items: array, connected: array, errors: string[], source: int|null}
+     * @param array<string, array> $reship missing lines being re-shipped (loadReshipLines())
+     * @return array{items: array, connected: array, errors: string[], source: int|null, reship: int[], default_destination: int}
      */
-    public static function prepareShipForm(array $requested): array
+    public static function prepareShipForm(array $requested, array $reship = []): array
     {
-        $result = ['items' => [], 'connected' => [], 'errors' => [], 'source' => null];
+        $result = ['items' => [], 'connected' => [], 'errors' => [], 'source' => null, 'reship' => [], 'default_destination' => -1];
         $seen   = [];
 
+        $requested = array_merge_recursive(self::normalizeItems($requested), self::reshipItems($reship));
         foreach (self::normalizeItems($requested) as $itemtype => $ids) {
             foreach ($ids as $id) {
                 $item = getItemForItemtype($itemtype);
@@ -147,7 +211,8 @@ final class ShipmentManager
                     $result['errors'][] = sprintf(__('%1$s #%2$d not found.', 'transitmanager'), $itemtype, $id);
                     continue;
                 }
-                $reason = self::checkItemShippable($item);
+                $old_line = $reship[$itemtype . ':' . $id] ?? null;
+                $reason   = self::checkItemShippable($item, $old_line !== null ? (int) $old_line['id'] : 0);
                 if ($reason !== null) {
                     $result['errors'][] = sprintf('%s: %s', $item->getNameID(), $reason);
                     continue;
@@ -161,7 +226,21 @@ final class ShipmentManager
                     continue;
                 }
                 $seen[$itemtype . ':' . $id] = true;
-                $result['items'][] = self::describeItem($item);
+                $result['items'][] = self::describeItem($item) + [
+                    'reshipped_from' => $old_line !== null ? $old_line['shipment_name'] : '',
+                ];
+                if ($old_line !== null) {
+                    $result['reship'][] = (int) $old_line['id'];
+                }
+            }
+        }
+
+        // Re-shipping from one shipment: offer its destination again.
+        $old_shipments = array_unique(array_map(static fn($line) => (int) $line[Shipment_Item::$items_id], $reship));
+        if (count($old_shipments) === 1) {
+            $old = new Shipment();
+            if ($old->getFromDB(reset($old_shipments))) {
+                $result['default_destination'] = (int) $old->fields['destination_entities_id'];
             }
         }
 
@@ -214,6 +293,7 @@ final class ShipmentManager
         if ($result['items'] === []) {
             $result['connected'] = [];
             $result['source']    = null;
+            $result['reship']    = [];
         }
 
         return $result;
@@ -294,10 +374,11 @@ final class ShipmentManager
      *
      * @param array<string, int[]> $requested itemtype => ids
      * @param array{carrier?: string, tracking_number?: string, expected_date?: string, comment?: string} $details
+     * @param mixed $reship_line_ids missing lines whose items go out again in this shipment (untrusted)
      *
      * @throws ShipmentException with every reason the shipment was refused
      */
-    public static function ship(array $requested, int $destination, array $details): Shipment
+    public static function ship(array $requested, int $destination, array $details, mixed $reship_line_ids = []): Shipment
     {
         /** @var \DBmysql $DB */
         global $DB;
@@ -310,6 +391,9 @@ final class ShipmentManager
             throw new ShipmentException([__('You do not have the right to ship items.', 'transitmanager')]);
         }
 
+        $reship    = self::loadReshipLines($reship_line_ids, $errors);
+        $requested = array_merge_recursive(self::normalizeItems($requested), self::reshipItems($reship));
+
         foreach (self::normalizeItems($requested) as $itemtype => $ids) {
             foreach ($ids as $id) {
                 $item = getItemForItemtype($itemtype);
@@ -317,7 +401,9 @@ final class ShipmentManager
                     $errors[] = sprintf(__('%1$s #%2$d not found.', 'transitmanager'), $itemtype, $id);
                     continue;
                 }
-                $reason = self::checkItemShippable($item) ?? self::checkDestination($item, $destination);
+                $old_line = $reship[$itemtype . ':' . $id] ?? null;
+                $reason   = self::checkItemShippable($item, $old_line !== null ? (int) $old_line['id'] : 0)
+                    ?? self::checkDestination($item, $destination);
                 if ($reason !== null) {
                     $errors[] = sprintf('%s: %s', $item->getNameID(), $reason);
                     continue;
@@ -336,6 +422,22 @@ final class ShipmentManager
 
         if ($items === [] && $errors === []) {
             $errors[] = __('Select at least one item to ship.', 'transitmanager');
+        }
+
+        // A re-shipped line is only released if its item really goes into this shipment.
+        $shipping = [];
+        foreach ($items as $item) {
+            $shipping[$item::class . ':' . $item->getID()] = true;
+        }
+        foreach ($reship as $key => $old_line) {
+            // Items that failed a check above already have their error; this catches the ones
+            // normalizeItems() dropped silently (itemtype no longer configured).
+            if (!isset($shipping[$key]) && !in_array($old_line['itemtype'], Config::getInstance()->getItemtypes(), true)) {
+                $errors[] = sprintf(
+                    __('%s cannot be re-shipped: this type of item can no longer be shipped.', 'transitmanager'),
+                    (string) (json_decode((string) $old_line['snapshot'], true)['name'] ?? ('#' . $old_line['items_id']))
+                );
+            }
         }
 
         array_push($errors, ...self::checkConnectedItems($items));
@@ -372,16 +474,56 @@ final class ShipmentManager
                 throw new \RuntimeException('Shipment could not be created.');
             }
 
+            // Re-ship: the old missing lines become "reshipped" and hand their lock over. The old
+            // shipments are claimed first, like any other line action (SPEC §5.2).
+            $claimed = [];
+            foreach ($reship as $old_line) {
+                $old_sid = (int) $old_line[Shipment_Item::$items_id];
+                if (!isset($claimed[$old_sid])) {
+                    if (!Workflow::claim($old_sid, Workflow::ACTIONABLE_SHIPMENT_STATUSES[Workflow::ACTION_RESHIP])) {
+                        throw new ShipmentException([sprintf(__('Shipment %s is being processed by someone else. Try again in a moment.', 'transitmanager'), $old_line['shipment_name'])]);
+                    }
+                    $claimed[$old_sid] = [];
+                }
+                $DB->update(Shipment_Item::getTable(), [
+                    'line_status'     => Shipment_Item::STATUS_RESHIPPED,
+                    'users_id_status' => (int) Session::getLoginUserID(),
+                    'date_status'     => $_SESSION['glpi_currenttime'],
+                    'reshipped_to'    => $shipments_id,
+                    'error_message'   => null,
+                    'date_mod'        => $_SESSION['glpi_currenttime'],
+                ], ['id' => (int) $old_line['id'], 'line_status' => Workflow::fromStatuses(Workflow::ACTION_RESHIP)]);
+                if ($DB->affectedRows() !== 1) {
+                    throw new ShipmentException([__('One of the items to re-ship changed in the meantime. Reload the page and try again.', 'transitmanager')]);
+                }
+                TransitLock::unlock((string) $old_line['itemtype'], (int) $old_line['items_id'], (int) $old_line['id']);
+                $claimed[$old_sid][] = (string) (json_decode((string) $old_line['snapshot'], true)['name'] ?? ('#' . $old_line['items_id']));
+            }
+
             $line_ids = [];
             foreach ($items as $item) {
+                // A re-shipped item keeps the status it had before the FIRST shipment, so a
+                // later cancel or return restores that one, not the in-transit status.
+                $old_line = $reship[$item::class . ':' . $item->getID()] ?? null;
+                $previous = (int) ($item->fields['states_id'] ?? 0);
+                $applied  = 0;
+                if (
+                    $old_line !== null
+                    && (int) $old_line['applied_states_id'] > 0
+                    && (int) $old_line['applied_states_id'] === $previous
+                ) {
+                    $previous = (int) $old_line['previous_states_id'];
+                    $applied  = (int) $old_line['applied_states_id'];
+                }
+
                 $line = new Shipment_Item();
                 $line_id = $line->add([
                     Shipment_Item::$items_id => $shipments_id,
                     'itemtype'               => $item::class,
                     'items_id'               => (int) $item->getID(),
                     'line_status'            => Shipment_Item::STATUS_IN_TRANSIT,
-                    'previous_states_id'     => (int) ($item->fields['states_id'] ?? 0),
-                    'applied_states_id'      => 0,
+                    'previous_states_id'     => $previous,
+                    'applied_states_id'      => $applied,
                     'snapshot'               => json_encode(self::describeItem($item)),
                     'is_connected_to'        => 0,
                 ]);
@@ -415,7 +557,26 @@ final class ShipmentManager
                 ));
             }
 
+            foreach ($claimed as $old_sid => $names) {
+                Log::history($old_sid, Shipment::class, [0, '', sprintf(
+                    __('Re-shipped in %1$s: %2$s', 'transitmanager'),
+                    $shipment->fields['name'],
+                    implode(', ', $names)
+                )], '', Log::HISTORY_LOG_SIMPLE_MESSAGE);
+                Workflow::finish($old_sid);
+            }
+            if ($reship !== []) {
+                Log::history($shipments_id, Shipment::class, [0, '', sprintf(
+                    __('Re-shipment of missing items from %s', 'transitmanager'),
+                    implode(', ', array_unique(array_column($reship, 'shipment_name')))
+                )], '', Log::HISTORY_LOG_SIMPLE_MESSAGE);
+            }
+
             $DB->commit();
+        } catch (ShipmentException $e) {
+            $DB->rollBack();
+            TransitLock::clearCache();
+            throw $e;
         } catch (Throwable $e) {
             $DB->rollBack();
             TransitLock::clearCache();
@@ -438,6 +599,8 @@ final class ShipmentManager
 
     /**
      * Cancel an in-transit shipment (SPEC §5.2): restore statuses we changed, unlock, log.
+     * In-transit (and missing) lines become cancelled; refused lines are returned, which is
+     * the same for the asset.
      *
      * @throws ShipmentException
      */
@@ -474,13 +637,20 @@ final class ShipmentManager
             }
 
             foreach (Shipment_Item::getLinesForShipment($shipments_id) as $line) {
-                if ($line['line_status'] !== Shipment_Item::STATUS_IN_TRANSIT) {
+                $to = Workflow::targetStatus(Workflow::ACTION_CANCEL, (string) $line['line_status'])
+                    ?? Workflow::targetStatus(Workflow::ACTION_ACKNOWLEDGE, (string) $line['line_status']);
+                if ($to === null) {
                     continue;
                 }
 
                 $DB->update(
                     Shipment_Item::getTable(),
-                    ['line_status' => Shipment_Item::STATUS_CANCELLED, 'date_mod' => $_SESSION['glpi_currenttime']],
+                    [
+                        'line_status'     => $to,
+                        'users_id_status' => (int) Session::getLoginUserID(),
+                        'date_status'     => $_SESSION['glpi_currenttime'],
+                        'date_mod'        => $_SESSION['glpi_currenttime'],
+                    ],
                     ['id' => $line['id']]
                 );
 
@@ -668,7 +838,7 @@ final class ShipmentManager
      * Put back the status the item had before shipping, but only if the plugin changed it and
      * nobody changed it since.
      */
-    private static function restoreStatus(CommonDBTM $item, array $line): void
+    public static function restoreStatus(CommonDBTM $item, array $line): void
     {
         $applied = (int) ($line['applied_states_id'] ?? 0);
         if ($applied === 0 || (int) ($item->fields['states_id'] ?? 0) !== $applied) {
@@ -682,7 +852,7 @@ final class ShipmentManager
         });
     }
 
-    private static function assetHistory(CommonDBTM $item, string $message): void
+    public static function assetHistory(CommonDBTM $item, string $message): void
     {
         Log::history(
             (int) $item->getID(),

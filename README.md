@@ -8,7 +8,8 @@ transfer logic move them. Nobody's permissions change.
 The design specification (`SPEC.md`, referenced by section in comments) is kept outside this repository.
 
 - GLPI 11.0.x (tested target: 11.0.14), PHP 8.2+
-- Status: **P2 (ship, lock, cancel, receive)**. Refuse / lost / re-ship arrive in P3.
+- Status: **P3 (ship, lock, cancel, receive, refuse, lost, re-ship)**. Notifications and the
+  overdue cron arrive in P4.
 
 ## Install
 
@@ -72,6 +73,18 @@ recursive parent), not only on the active profile. This is deliberate; see SPEC.
   *missing*, stay locked with the sender, and can still be received later.
 - **Connected items:** if the transfer profile moves monitors, peripherals, phones or printers
   with their computer, those connected items must be shipped and received together with it.
+- **Refuse (receiver):** on the shipment, *Refuse items*, tick them and give a reason. Refused
+  items are not transferred; they stay locked with the sender until the sender acknowledges the
+  return.
+- **Resolve (sender):** on the shipment, *Resolve items*:
+  - *Acknowledge return*: a refused item is back. Previous status restored, unlocked.
+  - *Cancel items*: take single items out of the shipment. Previous status restored, unlocked.
+  - *Mark lost*: the configured "lost" status is set (or, without one, the previous status is
+    restored), and the item is unlocked, still in your entity.
+  - *Re-ship…*: send missing items again. Opens the ship form with them (and the old destination
+    preselected); the old lines become *Re-shipped* and link to the new shipment.
+- A shipment closes by itself once every item is settled (received, cancelled, lost, returned
+  or re-shipped).
 
 While in transit an asset cannot be edited, deleted or transferred (including through core
 transfers, the API and bulk actions). Inventory can still update hardware data, but never its

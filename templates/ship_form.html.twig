@@ -35,6 +35,9 @@
     {% else %}
         <form method="post" action="{{ form_url }}">
             <input type="hidden" name="_glpi_csrf_token" value="{{ csrf_token() }}">
+            {% for line_id in reship %}
+                <input type="hidden" name="reship[]" value="{{ line_id }}">
+            {% endfor %}
 
             <div class="card mb-3">
                 <div class="card-header">
@@ -64,7 +67,15 @@
                                         <i class="ti ti-check text-success" title="{{ __('Included', 'transitmanager') }}"></i>
                                     </td>
                                     <td>{{ line.type_label }}</td>
-                                    <td>{{ line.name }}</td>
+                                    <td>
+                                        {{ line.name }}
+                                        {% if line.reshipped_from is not empty %}
+                                            <span class="badge bg-yellow-lt ms-1">
+                                                <i class="ti ti-refresh"></i>
+                                                {{ __('missing from %s', 'transitmanager')|format(line.reshipped_from) }}
+                                            </span>
+                                        {% endif %}
+                                    </td>
                                     <td>{{ line.serial }}</td>
                                     <td>{{ line.otherserial }}</td>
                                     <td>{{ line.model }}</td>
@@ -120,7 +131,7 @@
                 </div>
                 <div class="card-body row">
                     {# Root entity is id 0, so the placeholder is -1 (added in PHP) rather than display_emptychoice (0). #}
-                    {{ fields.dropdownArrayField('destination_entities_id', -1, destinations, __('Destination entity', 'transitmanager'), {
+                    {{ fields.dropdownArrayField('destination_entities_id', default_destination, destinations, __('Destination entity', 'transitmanager'), {
                         'required': true,
                         'helper': __('The items stay in your entity, locked, until someone with the Receive right in the destination confirms receipt.', 'transitmanager'),
                     }) }}
@@ -132,6 +143,13 @@
                     }) }}
                 </div>
             </div>
+
+            {% if reship is not empty %}
+                <div class="alert alert-info" role="alert">
+                    <i class="ti ti-refresh me-2"></i>
+                    {{ __('Re-shipping missing items: they leave their old shipment (marked "Re-shipped") and go out again in this new one.', 'transitmanager') }}
+                </div>
+            {% endif %}
 
             <div class="text-center mb-3">
                 <a href="{{ list_url }}" class="btn btn-outline-secondary me-2">{{ __('Cancel') }}</a>

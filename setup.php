@@ -19,7 +19,7 @@ use GlpiPlugin\Transitmanager\Menu;
 use GlpiPlugin\Transitmanager\Profile as TransitProfile;
 use GlpiPlugin\Transitmanager\Shipment_Item;
 
-define('PLUGIN_TRANSITMANAGER_VERSION', '0.3.0');
+define('PLUGIN_TRANSITMANAGER_VERSION', '0.4.0');
 
 // Minimal GLPI version, inclusive
 define('PLUGIN_TRANSITMANAGER_MIN_GLPI_VERSION', '11.0.0');

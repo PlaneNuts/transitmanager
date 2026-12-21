@@ -212,11 +212,66 @@ class Shipment extends CommonDBTM
     }
 
     /**
-     * SPEC §4.5: the original sender, any Ship holder of the source entity, or Cancel any.
+     * Cancel the whole shipment: only while nothing has been received yet (SPEC §5.1).
      */
     public function canCancel(): bool
     {
-        if ($this->isNewItem() || $this->fields['status'] !== self::STATUS_IN_TRANSIT) {
+        return !$this->isNewItem()
+            && $this->fields['status'] === self::STATUS_IN_TRANSIT
+            && $this->isSenderAuthority();
+    }
+
+    /**
+     * Refuse lines (SPEC §5.2): the receive check, an actionable status, and a refusable line.
+     */
+    public function canRefuse(): bool
+    {
+        return $this->canDoLineAction(Workflow::ACTION_REFUSE)
+            && RightResolver::currentUserCanReceive((int) $this->fields['destination_entities_id']);
+    }
+
+    /**
+     * Sender-side line actions (cancel a line, mark lost, re-ship, acknowledge a return): the
+     * cancel check (SPEC §4.5) and at least one line one of them applies to.
+     */
+    public function canResolve(): bool
+    {
+        if (!$this->isSenderAuthority()) {
+            return false;
+        }
+        foreach (Workflow::SENDER_ACTIONS as $action) {
+            if ($this->canDoLineAction($action)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Status-only part of a line action: the shipment is in a status the action may start from
+     * and has a line it applies to. Rights are checked by the callers.
+     */
+    public function canDoLineAction(string $action): bool
+    {
+        if (
+            $this->isNewItem()
+            || !in_array($this->fields['status'], Workflow::ACTIONABLE_SHIPMENT_STATUSES[$action] ?? [], true)
+        ) {
+            return false;
+        }
+        return countElementsInTable(Shipment_Item::getTable(), [
+            Shipment_Item::$items_id => $this->getID(),
+            'line_status'            => Workflow::fromStatuses($action),
+        ]) > 0;
+    }
+
+    /**
+     * SPEC §4.5 (the cancel check, regardless of status): the original sender, any Ship holder
+     * of the source entity, or Cancel any for the source or destination.
+     */
+    public function isSenderAuthority(): bool
+    {
+        if ($this->isNewItem()) {
             return false;
         }
 
@@ -244,10 +299,10 @@ class Shipment extends CommonDBTM
     {
         return [
             self::STATUS_IN_TRANSIT         => __('In transit', 'transitmanager'),
-            self::STATUS_RECEIVING          => __('Being received', 'transitmanager'),
+            self::STATUS_RECEIVING          => __('Being processed', 'transitmanager'),
             self::STATUS_RECEIVED           => __('Received', 'transitmanager'),
             self::STATUS_PARTIALLY_RECEIVED => __('Partially received', 'transitmanager'),
-            self::STATUS_REFUSED            => __('Refused', 'transitmanager'),
+            self::STATUS_REFUSED            => __('Refused, awaiting return', 'transitmanager'),
             self::STATUS_CANCELLED          => __('Cancelled', 'transitmanager'),
             self::STATUS_CLOSED             => __('Closed', 'transitmanager'),
         ];
@@ -446,11 +501,37 @@ class Shipment extends CommonDBTM
         }
 
         $can_receive = $this->canReceive();
+        $can_refuse  = $this->canRefuse();
+        $can_resolve = $this->canResolve();
         $lines       = [];
         foreach (Shipment_Item::getLinesForShipment($this->getID()) as $line) {
-            $line['status_label'] = Shipment_Item::getStatusLabel((string) $line['line_status']);
-            $line['receivable']   = $can_receive && in_array($line['line_status'], ReceiptManager::RECEIVABLE_LINE_STATUSES, true);
+            $status = (string) $line['line_status'];
+            $line['status_label'] = Shipment_Item::getStatusLabel($status);
+            $line['receivable']   = $can_receive && in_array($status, ReceiptManager::RECEIVABLE_LINE_STATUSES, true);
+            $line['refusable']    = $can_refuse && Workflow::allows(Workflow::ACTION_REFUSE, $status);
+            // Sender-side actions this line allows (the form only offers them; the server
+            // checks again against the transition table).
+            $line['sender_actions'] = [];
+            if ($can_resolve) {
+                foreach (Workflow::SENDER_ACTIONS as $action) {
+                    if (Workflow::allows($action, $status)) {
+                        $line['sender_actions'][] = $action;
+                    }
+                }
+            }
             $line['receiver']     = (int) $line['users_id_receiver'] > 0 ? getUserName((int) $line['users_id_receiver']) : '';
+            $line['status_user']  = (int) $line['users_id_status'] > 0 ? getUserName((int) $line['users_id_status']) : '';
+            $line['reshipped_url']  = '';
+            $line['reshipped_name'] = '';
+            if ((int) $line['reshipped_to'] > 0) {
+                $next = new self();
+                if ($next->getFromDB((int) $line['reshipped_to'])) {
+                    $line['reshipped_name'] = (string) $next->fields['name'];
+                    if ($next->canViewItem()) {
+                        $line['reshipped_url'] = $next->getLinkURL();
+                    }
+                }
+            }
             // Link to the live asset only once it has arrived and only if the session may see it:
             // before that it is in the source entity, which receivers must not browse (SPEC §4.4).
             $line['item_url'] = '';
@@ -476,6 +557,12 @@ class Shipment extends CommonDBTM
             'lines'           => $lines,
             'can_cancel'      => $this->canCancel(),
             'can_receive'     => $can_receive,
+            'can_refuse'      => $can_refuse,
+            'can_resolve'     => $can_resolve,
+            'can_reship'      => $can_resolve && self::canShip(),
+            'lost_status'     => (int) $config->fields['states_id_lost'] > 0
+                ? Dropdown::getDropdownName('glpi_states', (int) $config->fields['states_id_lost'])
+                : '',
             'receipt_choices' => $can_receive ? ReceiptManager::getReceiptChoices((int) $this->fields['destination_entities_id']) : [],
             'receive_ready'   => $config->getTransferProfile() !== null,
             'received_status' => (int) $config->fields['states_id_received'] > 0
@@ -487,15 +574,20 @@ class Shipment extends CommonDBTM
     }
 
     /**
-     * URL of the ship form. With $items, the form is preloaded with those assets.
+     * URL of the ship form. With $items, the form is preloaded with those assets; with
+     * $reship, with the items of those missing lines (re-ship, SPEC §5.2).
      *
      * @param array<string, int[]> $items itemtype => ids
+     * @param int[] $reship shipment line ids
      */
-    public static function getShipFormUrl(array $items = [], bool $from_selection = false): string
+    public static function getShipFormUrl(array $items = [], bool $from_selection = false, array $reship = []): string
     {
         $params = ['ship' => 1];
         if ($items !== []) {
             $params['items'] = $items;
+        }
+        if ($reship !== []) {
+            $params['reship'] = array_values(array_map('intval', $reship));
         }
         if ($from_selection) {
             $params['from_selection'] = 1;

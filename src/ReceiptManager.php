@@ -33,9 +33,12 @@ use User;
 final class ReceiptManager
 {
     /** Shipment statuses a receipt can start from (the atomic claim in §6.2.2). */
-    public const CLAIMABLE_STATUSES = [Shipment::STATUS_IN_TRANSIT, Shipment::STATUS_PARTIALLY_RECEIVED];
+    public const CLAIMABLE_STATUSES = Workflow::ACTIONABLE_SHIPMENT_STATUSES[Workflow::ACTION_RECEIVE];
 
-    /** Line statuses that can be ticked as received (missing = late arrival). */
+    /**
+     * Line statuses that can be ticked as received (missing = late arrival). Same as the
+     * "from" statuses of Workflow::TRANSITIONS[receive].
+     */
     public const RECEIVABLE_LINE_STATUSES = [Shipment_Item::STATUS_IN_TRANSIT, Shipment_Item::STATUS_MISSING];
 
     /** Receipt fields => key of getReceiptChoices() holding their allowed values. */
@@ -273,15 +276,31 @@ final class ReceiptManager
             ));
         }
 
-        // 4. Atomic claim: only one request can receive a shipment at a time.
-        $DB->update(
-            Shipment::getTable(),
-            ['status' => Shipment::STATUS_RECEIVING, 'date_mod' => $_SESSION['glpi_currenttime']],
-            ['id' => $shipments_id, 'status' => self::CLAIMABLE_STATUSES]
-        );
-        if ($DB->affectedRows() !== 1) {
+        // 4. Atomic claim: only one request can change a shipment at a time.
+        if (!Workflow::claim($shipments_id, self::CLAIMABLE_STATUSES)) {
             throw new ShipmentException([__('This shipment is already being processed by someone else.', 'transitmanager')]);
         }
+
+        // The lines may have changed between the checks above and the claim (for example the
+        // sender cancelled one): re-read them under the claim, and stop if a ticked line moved
+        // on or lost its lock. From here on, $lines is the state under the claim.
+        TransitLock::clearCache();
+        $fresh_lines = [];
+        foreach (Shipment_Item::getLinesForShipment($shipments_id) as $line) {
+            $fresh_lines[(int) $line['id']] = $line;
+        }
+        foreach ($ticked as $line_id) {
+            $changed = ($fresh_lines[$line_id]['line_status'] ?? null) !== $lines[$line_id]['line_status'];
+            if (!$changed && isset($accepted[$line_id])) {
+                $lock    = TransitLock::get((string) $lines[$line_id]['itemtype'], (int) $lines[$line_id]['items_id']);
+                $changed = $lock === null || (int) $lock['plugin_transitmanager_shipments_items_id'] !== $line_id;
+            }
+            if ($changed) {
+                Workflow::release($shipments_id);
+                throw new ShipmentException([__('This shipment changed while you were working on it. Reload the page and try again.', 'transitmanager')]);
+            }
+        }
+        $lines = $fresh_lines;
 
         $to_move = [];
         foreach ($accepted as $item) {
@@ -367,12 +386,8 @@ final class ReceiptManager
                 }
             }
 
-            $status = self::computeStatus($lines);
-            $update = ['status' => $status, 'date_mod' => $now];
-            if (in_array($status, [Shipment::STATUS_RECEIVED, Shipment::STATUS_CLOSED], true)) {
-                $update += ['date_closed' => $now, 'users_id_closer' => $me];
-            }
-            $DB->update(Shipment::getTable(), $update, ['id' => $shipments_id, 'status' => Shipment::STATUS_RECEIVING]);
+            // Status from the lines as written above (same transaction).
+            Workflow::finish($shipments_id);
 
             $message = sprintf(__('%d item(s) received', 'transitmanager'), count($received));
             if ($missing > 0) {
@@ -387,7 +402,7 @@ final class ReceiptManager
         } catch (Throwable $e) {
             $DB->rollBack();
             TransitLock::clearCache();
-            self::releaseClaim($shipments_id);
+            Workflow::release($shipments_id);
 
             // Keep the reason on every ticked line so the receiver and the sender see it.
             foreach ($accepted as $line_id => $item) {
@@ -416,27 +431,6 @@ final class ReceiptManager
         ];
     }
 
-    /**
-     * Shipment status from its lines (SPEC §5.1). P3 adds refused lines.
-     *
-     * @param array<int, array{line_status: string}> $lines
-     */
-    public static function computeStatus(array $lines): string
-    {
-        $received = 0;
-        $open     = 0;
-        foreach ($lines as $line) {
-            if ($line['line_status'] === Shipment_Item::STATUS_RECEIVED) {
-                $received++;
-            } elseif (in_array($line['line_status'], Shipment_Item::OPEN_STATUSES, true)) {
-                $open++;
-            }
-        }
-        if ($open === 0) {
-            return $received === count($lines) ? Shipment::STATUS_RECEIVED : Shipment::STATUS_CLOSED;
-        }
-        return $received > 0 ? Shipment::STATUS_PARTIALLY_RECEIVED : Shipment::STATUS_IN_TRANSIT;
-    }
 
     /* ------------------------------------------------------------------ */
     /* Helpers                                                             */
@@ -542,23 +536,6 @@ final class ReceiptManager
         });
     }
 
-    /**
-     * Put a claimed shipment back to the status its lines call for.
-     */
-    private static function releaseClaim(int $shipments_id): void
-    {
-        /** @var \DBmysql $DB */
-        global $DB;
-
-        $DB->update(
-            Shipment::getTable(),
-            [
-                'status'   => self::computeStatus(Shipment_Item::getLinesForShipment($shipments_id)),
-                'date_mod' => $_SESSION['glpi_currenttime'],
-            ],
-            ['id' => $shipments_id, 'status' => Shipment::STATUS_RECEIVING]
-        );
-    }
 
     /**
      * @param array<int, string> $failed line id => reason

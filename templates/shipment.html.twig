@@ -130,6 +130,26 @@
                                         {{ line.date_received|formatted_datetime }}{% if line.receiver %} ({{ line.receiver }}){% endif %}
                                     </div>
                                 {% endif %}
+                                {% if line.date_status is not empty and line.line_status not in ['in_transit', 'received', 'missing'] %}
+                                    <div class="text-muted small">
+                                        {{ line.date_status|formatted_datetime }}{% if line.status_user %} ({{ line.status_user }}){% endif %}
+                                    </div>
+                                {% endif %}
+                                {% if line.status_reason is not empty %}
+                                    <div class="small" style="white-space: pre-line">
+                                        <i class="ti ti-message"></i> {{ line.status_reason }}
+                                    </div>
+                                {% endif %}
+                                {% if line.reshipped_name is not empty %}
+                                    <div class="small">
+                                        <i class="ti ti-refresh"></i>
+                                        {% if line.reshipped_url is not empty %}
+                                            <a href="{{ line.reshipped_url }}">{{ __('in %s', 'transitmanager')|format(line.reshipped_name) }}</a>
+                                        {% else %}
+                                            {{ __('in %s', 'transitmanager')|format(line.reshipped_name) }}
+                                        {% endif %}
+                                    </div>
+                                {% endif %}
                                 {% if line.error_message is not empty %}
                                     <div class="text-danger small">
                                         <i class="ti ti-alert-triangle"></i> {{ line.error_message }}
@@ -194,6 +214,116 @@
         </div>
     {% endif %}
 
+    {% if can_refuse %}
+        <div class="card mb-3 border-warning">
+            <div class="card-header">
+                <h3 class="card-title"><i class="ti ti-hand-stop me-2"></i>{{ __('Refuse items', 'transitmanager') }}</h3>
+            </div>
+            <div class="card-body">
+                <form method="post" action="{{ form_url }}">
+                    <input type="hidden" name="_glpi_csrf_token" value="{{ csrf_token() }}">
+                    <input type="hidden" name="id" value="{{ item.fields['id'] }}">
+                    <p class="text-muted">
+                        {{ __('Refused items are not transferred. They stay with the sender, still locked, until the sender confirms they are back.', 'transitmanager') }}
+                    </p>
+                    <div class="mb-3">
+                        {% for line in lines|filter(l => l.refusable) %}
+                            <div class="form-check">
+                                <input class="form-check-input" type="checkbox" name="lines[]" value="{{ line.id }}" id="refuse_line_{{ line.id }}">
+                                <label class="form-check-label" for="refuse_line_{{ line.id }}">
+                                    {{ line.snapshot.name ?? ('#' ~ line.items_id) }}
+                                    <span class="text-muted">({{ line.snapshot.type_label ?? line.itemtype }}, {{ line.status_label }})</span>
+                                </label>
+                            </div>
+                        {% endfor %}
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label required" for="refuse_reason">{{ __('Reason', 'transitmanager') }}</label>
+                        <textarea class="form-control" id="refuse_reason" name="status_reason" rows="2" required></textarea>
+                    </div>
+                    <button type="submit" name="line_action" value="refuse" class="btn btn-warning"
+                            data-transitmanager-confirm="{{ __('Refuse the ticked items?', 'transitmanager') }}">
+                        <i class="ti ti-hand-stop"></i>
+                        <span>{{ __('Refuse', 'transitmanager') }}</span>
+                    </button>
+                </form>
+            </div>
+        </div>
+    {% endif %}
+
+    {% if can_resolve %}
+        {% set resolvable = lines|filter(l => l.sender_actions is not empty) %}
+        <div class="card mb-3 border-secondary">
+            <div class="card-header">
+                <h3 class="card-title"><i class="ti ti-list-check me-2"></i>{{ __('Resolve items', 'transitmanager') }}</h3>
+            </div>
+            <div class="card-body">
+                <form method="post" action="{{ form_url }}">
+                    <input type="hidden" name="_glpi_csrf_token" value="{{ csrf_token() }}">
+                    <input type="hidden" name="id" value="{{ item.fields['id'] }}">
+                    <ul class="text-muted small">
+                        <li>{{ __('Acknowledge return: a refused item is back with you. It gets its previous status back and is unlocked.', 'transitmanager') }}</li>
+                        <li>{{ __('Cancel: the item is no longer shipped. It gets its previous status back and is unlocked, still in your entity.', 'transitmanager') }}</li>
+                        <li>
+                            {% if lost_status is not empty %}
+                                {{ __('Mark lost: the item gets the status "%s" and is unlocked, still in your entity.', 'transitmanager')|format(lost_status) }}
+                            {% else %}
+                                {{ __('Mark lost: the item is unlocked, still in your entity (no "lost" status is configured, so it gets its previous status back).', 'transitmanager') }}
+                            {% endif %}
+                        </li>
+                        {% if can_reship %}
+                            <li>{{ __('Re-ship: send a missing item again, in a new shipment.', 'transitmanager') }}</li>
+                        {% endif %}
+                    </ul>
+                    <div class="mb-3">
+                        {% for line in resolvable %}
+                            <div class="form-check">
+                                <input class="form-check-input" type="checkbox" name="lines[]" value="{{ line.id }}" id="resolve_line_{{ line.id }}">
+                                <label class="form-check-label" for="resolve_line_{{ line.id }}">
+                                    {{ line.snapshot.name ?? ('#' ~ line.items_id) }}
+                                    <span class="text-muted">({{ line.snapshot.type_label ?? line.itemtype }}, {{ line.status_label }})</span>
+                                </label>
+                            </div>
+                        {% endfor %}
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label" for="resolve_reason">{{ __('Reason (optional)', 'transitmanager') }}</label>
+                        <textarea class="form-control" id="resolve_reason" name="status_reason" rows="2"></textarea>
+                    </div>
+                    <div class="d-flex flex-wrap gap-2">
+                        {% if resolvable|filter(l => 'acknowledge' in l.sender_actions) is not empty %}
+                            <button type="submit" name="line_action" value="acknowledge" class="btn btn-primary"
+                                    data-transitmanager-confirm="{{ __('Confirm that the ticked refused items are back?', 'transitmanager') }}">
+                                <i class="ti ti-arrow-back-up"></i>
+                                <span>{{ __('Acknowledge return', 'transitmanager') }}</span>
+                            </button>
+                        {% endif %}
+                        {% if resolvable|filter(l => 'cancel' in l.sender_actions) is not empty %}
+                            <button type="submit" name="line_action" value="cancel" class="btn btn-outline-danger"
+                                    data-transitmanager-confirm="{{ __('Cancel the ticked items? They are no longer shipped.', 'transitmanager') }}">
+                                <i class="ti ti-circle-x"></i>
+                                <span>{{ __('Cancel items', 'transitmanager') }}</span>
+                            </button>
+                        {% endif %}
+                        {% if resolvable|filter(l => 'mark_lost' in l.sender_actions) is not empty %}
+                            <button type="submit" name="line_action" value="mark_lost" class="btn btn-outline-danger"
+                                    data-transitmanager-confirm="{{ __('Mark the ticked items as lost?', 'transitmanager') }}">
+                                <i class="ti ti-question-mark"></i>
+                                <span>{{ __('Mark lost', 'transitmanager') }}</span>
+                            </button>
+                        {% endif %}
+                        {% if can_reship and resolvable|filter(l => 'reship' in l.sender_actions) is not empty %}
+                            <button type="submit" name="open_reship" value="1" class="btn btn-outline-primary">
+                                <i class="ti ti-refresh"></i>
+                                <span>{{ __('Re-ship…', 'transitmanager') }}</span>
+                            </button>
+                        {% endif %}
+                    </div>
+                </form>
+            </div>
+        </div>
+    {% endif %}
+
     {% if can_cancel %}
         <div class="card mb-3 border-danger">
             <div class="card-header">
@@ -204,7 +334,7 @@
                     <input type="hidden" name="_glpi_csrf_token" value="{{ csrf_token() }}">
                     <input type="hidden" name="id" value="{{ item.fields['id'] }}">
                     <p class="text-muted">
-                        {{ __('The items stay in the source entity, are unlocked, and get their previous status back.', 'transitmanager') }}
+                        {{ __('Every item of the shipment stays in the source entity, is unlocked, and gets its previous status back.', 'transitmanager') }}
                     </p>
                     <div class="mb-3">
                         <label class="form-label" for="close_reason">{{ __('Reason (optional)', 'transitmanager') }}</label>
