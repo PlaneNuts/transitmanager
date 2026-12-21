@@ -74,7 +74,9 @@ final class Install
         // GLPI also does this after uninstall; explicit so nothing is left if it changes.
         \CronTask::unregister('transitmanager');
 
-        // P5 will also remove: Document_Item links.
+        // Links of documents to shipments (the documents themselves stay in GLPI, in the
+        // source entity, like any other document).
+        $DB->delete('glpi_documents_items', ['itemtype' => Shipment::class]);
 
         $migration->executeMigration();
         return true;

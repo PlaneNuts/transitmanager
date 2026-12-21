@@ -8,8 +8,8 @@ transfer logic move them. Nobody's permissions change.
 The design specification (`SPEC.md`, referenced by section in comments) is kept outside this repository.
 
 - GLPI 11.0.x (tested target: 11.0.14), PHP 8.2+
-- Status: **P4 (0.6.0)**: ship, scan, receive, refuse, resolve, notifications, overdue reminders.
-  Attachments and audit arrive in P5.
+- Status: **P5 (0.7.0)**: ship, scan, receive, refuse, resolve, notifications, overdue reminders,
+  attachments. P6 (hardening and release) is next.
 
 ## Install
 
@@ -104,6 +104,17 @@ While in transit an asset cannot be edited, deleted or transferred (including th
 transfers, the API and bulk actions). Inventory can still update hardware data, but never its
 entity, status, location or assignment. Blocked attempts are written to the asset's history and
 to `files/_log/transitmanager.log`.
+
+## Attachments and audit
+
+- **Attachments:** add files on the ship form. They are listed on the shipment page and can be
+  downloaded by everyone who can view the shipment, receivers included. Files are stored as GLPI
+  documents in the source entity; GLPI's own document download still follows GLPI's rights.
+- **Audit trail:** the shipment's *Historical* tab records every step with user and date
+  (shipped, received, refused, cancelled, lost, returned, re-shipped, overdue, attachments).
+  Each asset's history records ship, receive, refuse, cancel, lost and return, plus blocked
+  edits while in transit. Blocked edits and transfers, failed actions and attachment downloads
+  are also written to `files/_log/transitmanager.log`.
 
 ## Notifications
 

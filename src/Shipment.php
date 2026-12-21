@@ -563,6 +563,7 @@ class Shipment extends CommonDBTM
             'received_status' => (int) $config->fields['states_id_received'] > 0
                 ? Dropdown::getDropdownName('glpi_states', (int) $config->fields['states_id_received'])
                 : '',
+            'attachments'     => ShipmentDocument::getForShipment($this->getID()),
             'form_url'        => self::getFormURL(),
         ]);
         return true;

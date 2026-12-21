@@ -30,6 +30,7 @@ use GlpiPlugin\Transitmanager\Menu;
 use GlpiPlugin\Transitmanager\ReceiptManager;
 use GlpiPlugin\Transitmanager\RightResolver;
 use GlpiPlugin\Transitmanager\Shipment;
+use GlpiPlugin\Transitmanager\ShipmentDocument;
 use GlpiPlugin\Transitmanager\ShipmentException;
 use GlpiPlugin\Transitmanager\ShipmentList;
 use GlpiPlugin\Transitmanager\ShipmentManager;
@@ -70,6 +71,11 @@ if (isset($_POST['ship'])) {
             ],
             $reship
         );
+        // Uploaded files (GLPI upload field), after the shipments are committed.
+        $warning = ShipmentDocument::attachUploads($shipments, $_POST);
+        if ($warning !== null) {
+            Session::addMessageAfterRedirect(htmlescape($warning), false, WARNING);
+        }
         if (count($shipments) === 1) {
             $shipment = reset($shipments);
             Session::addMessageAfterRedirect(htmlescape(sprintf(

@@ -185,6 +185,10 @@
                 {{ fields.textareaField('comment', '', __('Packing note', 'transitmanager'), {
                     'helper': __('Shown to the receiving entity.', 'transitmanager'),
                 }) }}
+                {{ fields.fileField('filename', null, __('Attachments', 'transitmanager'), {
+                    'multiple': true,
+                    'helper': __('Packing list, delivery note, photos… Visible to the receiving entity on the shipment page.', 'transitmanager'),
+                }) }}
             </div>
         </div>
 

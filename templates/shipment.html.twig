@@ -163,6 +163,38 @@
         </div>
     </div>
 
+    {% if attachments is not empty %}
+        <div class="card mb-3">
+            <div class="card-header">
+                <h3 class="card-title"><i class="ti ti-paperclip me-2"></i>{{ __('Attachments', 'transitmanager') }}</h3>
+            </div>
+            <div class="card-body p-0">
+                <table class="table table-hover table-card mb-0">
+                    <thead>
+                        <tr>
+                            <th>{{ __('File') }}</th>
+                            <th>{{ __('Added by', 'transitmanager') }}</th>
+                            <th>{{ __('Date') }}</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for document in attachments %}
+                            <tr>
+                                <td>
+                                    <a href="{{ document.url }}" target="_blank" rel="noopener">
+                                        <i class="ti ti-download me-1"></i>{{ document.filename is not empty ? document.filename : document.name }}
+                                    </a>
+                                </td>
+                                <td>{{ document.user }}</td>
+                                <td>{{ document.date is not empty ? document.date|formatted_datetime : '' }}</td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    {% endif %}
+
     {% if can_receive %}
         <div class="card mb-3 border-success">
             <div class="card-header">

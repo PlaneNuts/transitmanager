@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.7.0 (unreleased)
+
+### Added
+- P5: attachments. The ship form has an upload field (packing list, delivery note, photos…).
+  Files become GLPI documents in the source entity, linked to the shipment (to every shipment
+  when one Ship click creates several). The shipment page lists them.
+- Download endpoint `front/document.send.php?shipments_id=…&documents_id=…`: anyone who can
+  view the shipment can download its attachments, including receivers without rights in the
+  source entity; a document of another shipment (or any other document) is refused. Every
+  download is written to `files/_log/transitmanager.log`.
+
+### Changed
+- Uninstall removes the links between documents and shipments (the documents stay in GLPI).
+
 ## 0.6.0 (unreleased)
 
 ### Added
